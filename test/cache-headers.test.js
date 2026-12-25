@@ -37,3 +37,25 @@ test('applyStreamCacheHeaders: short cache for generic infoHash streams', () => 
   applyStreamCacheHeaders(res, { streams: [{ infoHash: 'abc' }] });
   assert.equal(res.headers['Cache-Control'], `max-age=${constants.STREAM_CACHE_MAX_AGE}`);
 });
+
+test('per-user streams: proxy-only lists get a short private cache, direct links none', () => {
+  const { applyStreamCacheHeaders } = require('../src/utils/cache-headers');
+  const fakeRes = () => ({ headers: {}, setHeader(k, v) { this.headers[k] = v; } });
+  const proxy = fakeRes();
+  applyStreamCacheHeaders(proxy, { streams: [{ url: 'https://x/stremio/t/e/proxy/abc' }] });
+  assert.match(proxy.headers['Cache-Control'], /^private, max-age=\d+/);
+  const direct = fakeRes();
+  applyStreamCacheHeaders(direct, { streams: [{ url: 'https://x/stremio/t/e/proxy/abc' }, { url: 'https://cdn.torbox/x.m3u8' }] });
+  assert.equal(direct.headers['Cache-Control'], 'no-store');
+});
+
+test('TMDB images are served at Stremio-friendly sizes', () => {
+  const { withSizedImages } = require('../src/utils/image-size');
+  const m = withSizedImages({
+    poster: 'https://image.tmdb.org/t/p/w500/a.jpg',
+    background: 'https://image.tmdb.org/t/p/original/b.jpg'
+  });
+  assert.equal(m.poster, 'https://image.tmdb.org/t/p/w342/a.jpg');
+  assert.equal(m.background, 'https://image.tmdb.org/t/p/w1280/b.jpg');
+  assert.equal(withSizedImages({ poster: 'https://other/p.jpg' }).poster, 'https://other/p.jpg');
+});

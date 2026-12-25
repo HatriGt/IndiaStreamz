@@ -646,8 +646,8 @@ class TMDBClient {
 
     return {
       // Existing fields
-      poster: this.formatPosterUrl(tmdbData.poster_path, 'w500'),
-      background: this.formatBackdropUrl(tmdbData.backdrop_path, 'original'),
+      poster: this.formatPosterUrl(tmdbData.poster_path, constants.TMDB_POSTER_SIZE),
+      background: this.formatBackdropUrl(tmdbData.backdrop_path, constants.TMDB_BACKDROP_SIZE),
       genres: genres,
       // Note: TMDB doesn't provide IMDB ratings directly. This uses TMDB's vote_average (0-10 scale)
       // For actual IMDB ratings, would need to use external_ids endpoint + OMDB API
@@ -843,8 +843,8 @@ class TMDBClient {
 
     return {
       // Existing fields
-      poster: this.formatPosterUrl(tmdbData.poster_path, 'w500'),
-      background: this.formatBackdropUrl(tmdbData.backdrop_path, 'original'),
+      poster: this.formatPosterUrl(tmdbData.poster_path, constants.TMDB_POSTER_SIZE),
+      background: this.formatBackdropUrl(tmdbData.backdrop_path, constants.TMDB_BACKDROP_SIZE),
       genres: genres,
       // Note: TMDB doesn't provide IMDB ratings directly. This uses TMDB's vote_average (0-10 scale)
       imdbRating: tmdbData.vote_average ? tmdbData.vote_average.toFixed(1) : null, // TMDB rating (0-10 scale)

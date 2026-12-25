@@ -60,6 +60,15 @@ module.exports = {
   STREAM_CACHE_MAX_AGE: 300, // 5 minutes (only when no per-user TorBox URLs)
   STREAM_TORBOX_BUDGET_MS: 3500, // max wait on TorBox before answering a stream request
   MANIFEST_CACHE_MAX_AGE: 300, // 5 minutes: config changes still show up quickly
+  // Stremio asks for posters under 50kb and backgrounds under 500kb. TMDB
+  // w342 posters are ~35kb (w500 ~65kb); w1280 backdrops ~170kb (original
+  // is often 1.5MB+).
+  TMDB_POSTER_SIZE: 'w342',
+  TMDB_BACKDROP_SIZE: 'w1280',
+  // Per-user stream lists whose URLs are all our own proxy links don't expire,
+  // so clients may reuse them briefly instead of refetching on every open.
+  STREAM_PROXY_CACHE_MAX_AGE: 120,
+  STREAM_PROXY_STALE_REVALIDATE: 600,
   PAGE_SIZE: 100, // Stremio standard catalog page size
   
   PORT: process.env.PORT || 3005,

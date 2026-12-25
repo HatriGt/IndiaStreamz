@@ -1,6 +1,7 @@
 const fileCache = require('../cache/file-cache');
 const logger = require('../utils/logger');
 const constants = require('../utils/constants');
+const { withSizedImages } = require('../utils/image-size');
 
 /**
  * Build the consolidated series list across all languages, deduped by id.
@@ -56,7 +57,7 @@ function toClientMetas(items) {
     if (meta.imdb_id) meta.id = meta.imdb_id;
     if (seen.has(meta.id)) continue;
     seen.add(meta.id);
-    out.push(meta);
+    out.push(withSizedImages(meta));
   }
   return out;
 }

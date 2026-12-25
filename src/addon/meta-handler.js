@@ -2,6 +2,7 @@ const fileCache = require('../cache/file-cache');
 const logger = require('../utils/logger');
 const constants = require('../utils/constants');
 const imdbIndex = require('../cache/imdb-index');
+const { withSizedImages } = require('../utils/image-size');
 
 /**
  * Handle metadata requests for individual movies and series
@@ -64,7 +65,7 @@ async function handleMeta({ type, id }) {
       content = withImdbIds(content, contentId, id);
     }
     return {
-      meta: content,
+      meta: withSizedImages(content),
       cacheMaxAge: constants.META_CACHE_MAX_AGE
     };
   } catch (error) {
