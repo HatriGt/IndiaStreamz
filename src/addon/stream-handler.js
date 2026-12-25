@@ -352,6 +352,24 @@ async function convertStreams(cachedStreams, torbox, token, encrypted, baseUrl) 
         }
       }
       
+      // Prefer our proxy URL even when TorBox already gave a direct link: the
+      // proxy URL never expires (it resolves on play), so a client that saved
+      // it for "continue watching" can resume days later, and the user's API
+      // key never has to travel in proxyHeaders.
+      const stableUrl = token && encrypted && baseUrl ? generateProxyUrl(magnetLink, token, encrypted, baseUrl) : null;
+      if (stableUrl) {
+        const notCachedNote = 'Not cached on TorBox - starts downloading on play';
+        return {
+          name: isCached ? streamName : `⏳ ${streamName}`,
+          description: isCached
+            ? stream.description
+            : (stream.description ? `${stream.description}\n${notCachedNote}` : notCachedNote),
+          url: stableUrl,
+          isCached,
+          behaviorHints: { ...(stream.behaviorHints || {}), notWebReady: true }
+        };
+      }
+
       if (streamingUrl) {
         // Check if URL is a direct video file (MP4, MKV, etc.) or a streaming endpoint
         const isDirectVideoFile = streamingUrl.match(/\.(mp4|mkv|avi|webm|m3u8)(\?|$)/i);
