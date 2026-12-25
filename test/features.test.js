@@ -339,3 +339,31 @@ test('series streams carry the episode to the proxy, which plays that file', asy
     restore2();
   }
 });
+
+test('a failed TorBox link request is retried once before erroring', async () => {
+  const origCfg = tokenManager.getConfigForToken;
+  const origHls = TorboxClient.prototype.getHlsUrl;
+  const restore = stubTorbox({ mylist: [{ id: 3, hash: HA, files: [] }] });
+  let calls = 0;
+  tokenManager.getConfigForToken = () => ({ torboxApiKey: 'k-retry', options: { playback: 'hls' } });
+  TorboxClient.prototype.getHlsUrl = async () => (++calls === 1 ? null : 'https://tb/ok.m3u8');
+  const origDelay = proxy.RESOLVE_RETRY_DELAY_MS;
+  proxy.RESOLVE_RETRY_DELAY_MS = 1;
+  try {
+    proxy.playbackUrls.clear();
+    const out = await new Promise((resolve) => {
+      proxy({ params: { token: 'tok', magnetHash: encodeMagnet(magnet(HA)) }, query: { ep: '1:1' } }, {
+        setHeader() {},
+        redirect: (status, url) => resolve({ status, url }),
+        status: (code) => ({ json: (body) => resolve({ status: code, body }) })
+      });
+    });
+    assert.deepEqual(out, { status: 302, url: 'https://tb/ok.m3u8' });
+    assert.equal(calls, 2);
+  } finally {
+    proxy.RESOLVE_RETRY_DELAY_MS = origDelay;
+    tokenManager.getConfigForToken = origCfg;
+    TorboxClient.prototype.getHlsUrl = origHls;
+    restore();
+  }
+});

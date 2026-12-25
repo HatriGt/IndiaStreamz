@@ -83,7 +83,7 @@ module.exports = {
   ADDON_ID: 'com.indiastreamz.tamilmv',
   ADDON_NAME: 'IndiaStreamz',
   ADDON_DESCRIPTION: 'TamilMV movies by language and quality',
-  ADDON_VERSION: '1.3.1',
+  ADDON_VERSION: '1.3.2',
   
   TORBOX_API_URL: 'https://api.torbox.app',
   TORBOX_TIMEOUT: 30000, // 30 seconds

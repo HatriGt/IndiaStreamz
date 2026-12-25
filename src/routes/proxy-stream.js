@@ -53,7 +53,22 @@ function findTorrent(torrents, infoHash) {
  * the original file (all audio/subtitle tracks); if that fails it falls back
  * to TorBox's HLS stream so playback still starts.
  */
+// TorBox's createstream/requestdl sometimes fail once and succeed a moment
+// later (seen live on a freshly requested episode). Retry once before
+// surfacing an error to the player.
+const RESOLVE_RETRY_DELAY_MS = 1500;
+
 function makeResolver(torbox, mode, episode = null) {
+  const once = makeSingleResolver(torbox, mode, episode);
+  return async (torrentOrId) => {
+    const url = await once(torrentOrId);
+    if (url) return url;
+    await new Promise((resolve) => setTimeout(resolve, module.exports.RESOLVE_RETRY_DELAY_MS));
+    return once(torrentOrId);
+  };
+}
+
+function makeSingleResolver(torbox, mode, episode = null) {
   return async (torrentOrId) => {
     const torrentId = typeof torrentOrId === 'object' && torrentOrId
       ? (torrentOrId.torrent_id || torrentOrId.id)
@@ -207,6 +222,7 @@ module.exports = proxyStreamHandler;
 module.exports.playbackUrls = playbackUrls;
 module.exports.playbackKey = playbackKey;
 module.exports.parseEpisode = parseEpisode;
+module.exports.RESOLVE_RETRY_DELAY_MS = RESOLVE_RETRY_DELAY_MS;
 
 // Background warm-up: resolve the top stream's TorBox link while the user is
 // still looking at the stream list, so pressing play redirects instantly.
