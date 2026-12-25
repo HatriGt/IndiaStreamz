@@ -25,10 +25,10 @@ test('series dropdown always offers the full language option list', () => {
 
 test('visibleCatalogs filters catalog list (movies)', () => {
   const m = getManifestForCatalogs(['tamil', 'telugu']);
-  assert.deepEqual(m.catalogs.map((c) => c.id).sort(), ['tamil', 'telugu']);
+  assert.deepEqual(m.catalogs.map((c) => c.id).sort(), ['recent', 'tamil', 'telugu']);
 });
 
 test('visibleCatalogs can include the series catalog', () => {
   const m = getManifestForCatalogs(['tamil', 'series']);
-  assert.deepEqual(m.catalogs.map((c) => c.id).sort(), ['series', 'tamil']);
+  assert.deepEqual(m.catalogs.map((c) => c.id).sort(), ['recent', 'series', 'tamil']);
 });

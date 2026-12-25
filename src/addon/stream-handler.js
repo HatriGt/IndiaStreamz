@@ -76,7 +76,8 @@ async function handleStream({ type, id, extra }) {
     const baseUrl = extra?.baseUrl || 'http://localhost:3005';
     const encrypted = extra?.encrypted;
     
-    const convertedStreams = await convertStreams(cachedStreams, torbox, token, encrypted, baseUrl);
+    const options = tokenManager.normalizeOptions(extra?.options);
+    const convertedStreams = await convertStreams(cachedStreams, torbox, token, encrypted, baseUrl, options);
     return { streams: convertedStreams };
   } catch (error) {
     logger.error(`Error in stream handler:`, error);
@@ -156,9 +157,9 @@ function cleanStreamText(stream) {
  * URL streams play whatever TorBox serves (usually an HLS playlist), not the
  * release's .mkv: a filename hint would make players pick the wrong demuxer.
  */
-function forUrlPlayback(stream) {
+function forUrlPlayback(stream, keepFilename = false) {
   const out = cleanStreamText(stream);
-  if (out.url && out.behaviorHints && out.behaviorHints.filename) {
+  if (!keepFilename && out.url && out.behaviorHints && out.behaviorHints.filename) {
     const { filename, ...hints } = out.behaviorHints;
     out.behaviorHints = hints;
   }
@@ -289,7 +290,7 @@ function resolveCacheStatus(torbox, magnetLink, infraCacheMap, torrentsByHash) {
   };
 }
 
-async function convertStreams(cachedStreams, torbox, token, encrypted, baseUrl) {
+async function convertStreams(cachedStreams, torbox, token, encrypted, baseUrl, options = tokenManager.DEFAULT_OPTIONS) {
   // Defensive: fix HTML-escaped magnets (&amp;) in cached data so stremio-core
   // does not silently drop streams with malformed externalUrl magnet URIs.
   cachedStreams = cachedStreams.map((s) =>
@@ -460,8 +461,20 @@ async function convertStreams(cachedStreams, torbox, token, encrypted, baseUrl) 
     return { ...toTorrentStream(cachedStreams[index]), isCached: false };
   });
 
+  // "Cached only": hide torrents TorBox would have to download first. If the
+  // cache check itself failed (TorBox down / rate limited) nothing would be
+  // marked cached, so show everything rather than an empty list.
+  let visible = convertedStreams;
+  const cacheCheckWorked = myTorrents !== null || infraCacheMap.size > 0;
+  if (options.cachedOnly && cacheCheckWorked) {
+    visible = convertedStreams.filter((s) => s.isCached);
+  }
+
+  // Direct mode plays the original file, so the filename hint is accurate and
+  // helps players pick the right demuxer and show the track names.
+  const keepFilename = options.playback === 'direct';
   // isCached is internal only (not part of the Stremio stream format)
-  return sortStreams(convertedStreams).map(({ isCached, ...stream }) => forUrlPlayback(stream));
+  return sortStreams(visible).map(({ isCached, ...stream }) => forUrlPlayback(stream, keepFilename));
 }
 
 module.exports = handleStream;
@@ -469,3 +482,4 @@ module.exports.qualityRank = qualityRank;
 module.exports.toTorrentStream = toTorrentStream;
 module.exports.forUrlPlayback = forUrlPlayback;
 
+module.exports.loadCachedStreams = loadCachedStreams;

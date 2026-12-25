@@ -62,6 +62,28 @@ function toClientMetas(items) {
   return out;
 }
 
+/**
+ * "Recently Added": the newest movies of every language, interleaved
+ * (each language catalog is stored newest-first, as posted on the forum).
+ * Limited to the user's visible languages when the token has a selection.
+ */
+async function getRecentMovies(extra) {
+  const configured = extra && Array.isArray(extra.configuredMovieLanguages) && extra.configuredMovieLanguages.length > 0
+    ? new Set(extra.configuredMovieLanguages)
+    : null;
+  const languages = Object.values(constants.LANGUAGES).filter((l) => !configured || configured.has(l));
+  const lists = (await Promise.all(languages.map((l) => fileCache.getCatalog(l))))
+    .map((c) => (Array.isArray(c) ? c.filter((item) => item.type === 'movie') : []));
+  const out = [];
+  const longest = Math.max(0, ...lists.map((l) => l.length));
+  for (let i = 0; i < longest; i++) {
+    for (const list of lists) {
+      if (i < list.length) out.push(list[i]);
+    }
+  }
+  return out;
+}
+
 async function getConsolidatedSeries(extra) {
   let series = await getAllSeries();
 
@@ -106,6 +128,8 @@ async function handleCatalog({ type, id, extra }) {
     let metas;
     if (type === 'series' && id === 'series') {
       metas = await getConsolidatedSeries(extra);
+    } else if (type === 'movie' && id === constants.RECENT_CATALOG_ID) {
+      metas = await getRecentMovies(extra);
     } else {
       // Movie catalogs (and legacy '<lang>-series'): id maps directly to language.
       let language = id;

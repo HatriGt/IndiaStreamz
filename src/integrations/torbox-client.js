@@ -37,6 +37,100 @@ class TorboxClient {
         // Note: Don't set Content-Type for multipart/form-data - axios will set it with boundary
       }
     });
+
+    // TorBox answers bursts with 429. Retry once after the delay it asks for
+    // (capped, so a stream request never stalls for long).
+    this.client.interceptors.response.use(null, async (error) => {
+      const config = error.config;
+      if (error.response?.status === 429 && config && !config.__retried429) {
+        config.__retried429 = true;
+        const delayMs = TorboxClient.retryDelayMs(error.response.headers?.['retry-after']);
+        logger.warn(`Torbox: rate limited (429), retrying in ${delayMs}ms`);
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+        return this.client.request(config);
+      }
+      return Promise.reject(error);
+    });
+  }
+
+  static MAX_429_RETRY_MS = 3000;
+
+  static retryDelayMs(retryAfter) {
+    const seconds = parseFloat(retryAfter);
+    const ms = Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 1000;
+    return Math.min(ms, TorboxClient.MAX_429_RETRY_MS);
+  }
+
+  /**
+   * Pick the main video file of a torrent (largest video), so direct playback
+   * never lands on a sample, .nfo or subtitle file.
+   * @returns {number|null} TorBox file id
+   */
+  static pickVideoFileId(torrent) {
+    const files = Array.isArray(torrent?.files) ? torrent.files : [];
+    const videos = files.filter((f) => /\.(mkv|mp4|avi|m4v|webm|mov|ts)$/i.test(f.short_name || f.name || ''));
+    const pool = videos.length > 0 ? videos : files;
+    if (pool.length === 0) return null;
+    const best = pool.reduce((a, b) => ((b.size || 0) > (a.size || 0) ? b : a));
+    return best.id ?? null;
+  }
+
+  /**
+   * Subtitle files shipped inside a torrent (.srt/.ass/.ssa/.vtt/.sub).
+   */
+  static subtitleFiles(torrent) {
+    const files = Array.isArray(torrent?.files) ? torrent.files : [];
+    return files.filter((f) => /\.(srt|ass|ssa|vtt|sub)$/i.test(f.short_name || f.name || ''));
+  }
+
+  /**
+   * Direct download link for one file of a torrent: the original file, with
+   * every audio and subtitle track intact (unlike the HLS transcode).
+   * @returns {Promise<string|null>}
+   */
+  async getDownloadUrl(torrentId, fileId) {
+    try {
+      const params = { token: this.apiKey, torrent_id: torrentId, zip_link: false, redirect: false };
+      if (fileId !== null && fileId !== undefined) params.file_id = fileId;
+      const response = await this.client.get('/api/torrents/requestdl', { params });
+      const data = response.data?.data;
+      if (typeof data === 'string' && data.startsWith('http')) return data;
+      if (data && typeof data.url === 'string') return data.url;
+      return null;
+    } catch (error) {
+      logger.debug(`Torbox: requestdl failed:`, error.response?.data || error.message);
+      return null;
+    }
+  }
+
+  /**
+   * One torrent from the user's list, with its file list.
+   */
+  async getTorrent(torrentId) {
+    try {
+      const response = await this.client.get('/api/torrents/mylist', {
+        params: { id: torrentId, bypass_cache: true }
+      });
+      const data = response.data?.data;
+      return Array.isArray(data) ? data[0] || null : data || null;
+    } catch (error) {
+      logger.debug(`Torbox: get torrent ${torrentId} failed:`, error.response?.data || error.message);
+      return null;
+    }
+  }
+
+  /**
+   * Direct-file URL for a torrent: picks the main video file and asks
+   * requestdl for it.
+   */
+  async getDirectFileUrl(torrentOrId) {
+    let torrent = typeof torrentOrId === 'object' ? torrentOrId : null;
+    const torrentId = torrent ? (torrent.torrent_id || torrent.id) : torrentOrId;
+    if (!torrent || !Array.isArray(torrent.files)) {
+      torrent = (await this.getTorrent(torrentId)) || torrent;
+    }
+    const fileId = TorboxClient.pickVideoFileId(torrent);
+    return this.getDownloadUrl(torrentId, fileId);
   }
 
   /**
@@ -515,7 +609,7 @@ class TorboxClient {
    * @param {number} maxWaitTime - Maximum time to wait in ms (default: 30s, use TORBOX_PROXY_TIMEOUT for proxy route)
    * @returns {Promise<string|null>} - Returns streaming URL when ready, or null on timeout/failure
    */
-  async waitForReady(torrentId, maxWaitTime = constants.TORBOX_TIMEOUT) {
+  async waitForReady(torrentId, maxWaitTime = constants.TORBOX_TIMEOUT, resolveUrl = null) {
     const startTime = Date.now();
     const pollInterval = constants.TORBOX_POLL_INTERVAL;
 
@@ -540,7 +634,7 @@ class TorboxClient {
           // Check if completed/ready
           if (status === 'completed' || status === 'ready' || status === 'downloaded') {
             logger.debug(`Torbox: Torrent ${torrentId} is ready, getting streaming URL`);
-            return await this.getStreamingUrl(torrentId);
+            return resolveUrl ? await resolveUrl(torrent) : await this.getStreamingUrl(torrentId);
           }
           
           // Check if failed

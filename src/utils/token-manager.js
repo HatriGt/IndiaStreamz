@@ -76,7 +76,23 @@ function generateToken() {
  * @param {string[]} [visibleCatalogs] - Array of catalog IDs to show (e.g. ['tamil','telugu']). Empty/undefined = show all
  * @param {string[]} [seriesLanguages] - Lowercase language ids offered in the series dropdown. Empty/undefined = all
  */
-async function createToken(torboxApiKey, torboxApiUrl, visibleCatalogs, seriesLanguages) {
+/**
+ * Per-token playback options. `playback`: 'hls' (TorBox's transcoded stream,
+ * plays everywhere) or 'direct' (the original file: keeps every audio and
+ * subtitle track). `cachedOnly` hides torrents TorBox has not cached yet.
+ */
+const DEFAULT_OPTIONS = Object.freeze({ playback: 'hls', cachedOnly: false });
+
+function normalizeOptions(options) {
+  const out = { ...DEFAULT_OPTIONS };
+  if (options && typeof options === 'object') {
+    if (options.playback === 'direct' || options.playback === 'hls') out.playback = options.playback;
+    if (typeof options.cachedOnly === 'boolean') out.cachedOnly = options.cachedOnly;
+  }
+  return out;
+}
+
+async function createToken(torboxApiKey, torboxApiUrl, visibleCatalogs, seriesLanguages, options) {
   const token = generateToken();
   const encrypted = encrypt(torboxApiKey);
   
@@ -86,6 +102,7 @@ async function createToken(torboxApiKey, torboxApiUrl, visibleCatalogs, seriesLa
     torboxApiUrl: torboxApiUrl,
     visibleCatalogs: Array.isArray(visibleCatalogs) ? visibleCatalogs : undefined,
     seriesLanguages: Array.isArray(seriesLanguages) ? seriesLanguages : undefined,
+    options: normalizeOptions(options),
     encrypted: encrypted, // Store encrypted for persistence
     createdAt: new Date().toISOString()
   };
@@ -102,9 +119,12 @@ async function createToken(torboxApiKey, torboxApiUrl, visibleCatalogs, seriesLa
  * `seriesLanguages` is only updated when an array is provided, so existing
  * callers that pass just visibleCatalogs leave it untouched.
  */
-async function updateTokenCatalogs(token, visibleCatalogs, seriesLanguages) {
+async function updateTokenCatalogs(token, visibleCatalogs, seriesLanguages, options) {
   if (!tokensCache[token]) {
     return false;
+  }
+  if (options !== undefined) {
+    tokensCache[token].options = normalizeOptions({ ...tokensCache[token].options, ...options });
   }
   tokensCache[token].visibleCatalogs = Array.isArray(visibleCatalogs) ? visibleCatalogs : undefined;
   if (seriesLanguages !== undefined) {
@@ -124,7 +144,8 @@ function getConfigForToken(token) {
       torboxApiKey: tokensCache[token].torboxApiKey,
       torboxApiUrl: tokensCache[token].torboxApiUrl,
       visibleCatalogs: tokensCache[token].visibleCatalogs,
-      seriesLanguages: tokensCache[token].seriesLanguages
+      seriesLanguages: tokensCache[token].seriesLanguages,
+      options: normalizeOptions(tokensCache[token].options)
     };
   }
   return null;
@@ -144,6 +165,7 @@ async function saveTokens() {
         torboxApiUrl: config.torboxApiUrl,
         visibleCatalogs: config.visibleCatalogs,
         seriesLanguages: config.seriesLanguages,
+        options: config.options,
         createdAt: config.createdAt
       };
     }
@@ -173,6 +195,7 @@ async function loadTokens() {
           torboxApiUrl: config.torboxApiUrl,
           visibleCatalogs: config.visibleCatalogs,
           seriesLanguages: config.seriesLanguages,
+          options: config.options,
           encrypted: config.encrypted,
           createdAt: config.createdAt
         };
@@ -214,6 +237,8 @@ loadTokens().catch(err => {
 module.exports = {
   createToken,
   getConfigForToken,
+  normalizeOptions,
+  DEFAULT_OPTIONS,
   updateTokenCatalogs,
   extractTokenFromPath,
   loadTokens

@@ -32,6 +32,18 @@ const seriesCatalog = {
   ]
 };
 
+// Newest movies across every language, first row on the home screen.
+const recentCatalog = {
+  type: 'movie',
+  id: constants.RECENT_CATALOG_ID,
+  name: 'Recently Added',
+  extra: [
+    { name: 'search', isRequired: false },
+    { name: 'genre', isRequired: false, options: constants.CATALOG_GENRES },
+    { name: 'skip', isRequired: false }
+  ]
+};
+
 const INTERNAL_ID_PREFIXES = ['tamil-', 'telugu-', 'hindi-', 'malayalam-', 'kannada-', 'english-', 'multi-'];
 
 const manifest = {
@@ -46,10 +58,11 @@ const manifest = {
   resources: [
     'catalog',
     { name: 'meta', types: ['movie', 'series'], idPrefixes: INTERNAL_ID_PREFIXES },
-    { name: 'stream', types: ['movie', 'series'], idPrefixes: [...INTERNAL_ID_PREFIXES, 'tt'] }
+    { name: 'stream', types: ['movie', 'series'], idPrefixes: [...INTERNAL_ID_PREFIXES, 'tt'] },
+    { name: 'subtitles', types: ['movie', 'series'], idPrefixes: [...INTERNAL_ID_PREFIXES, 'tt'] }
   ],
   types: ['movie', 'series'],
-  catalogs: [...Object.values(constants.LANGUAGES).map(buildCatalog), seriesCatalog],
+  catalogs: [recentCatalog, ...Object.values(constants.LANGUAGES).map(buildCatalog), seriesCatalog],
   idPrefixes: [...INTERNAL_ID_PREFIXES, 'tt']
 };
 
@@ -69,7 +82,10 @@ function getManifestForCatalogs(visibleCatalogs) {
   const visibleSet = new Set(visibleCatalogs);
   return {
     ...manifest,
-    catalogs: manifest.catalogs.filter((cat) => visibleSet.has(cat.id))
+    // "Recently Added" is always shown; its content follows the selected
+    // languages instead.
+    catalogs: manifest.catalogs.filter((cat) =>
+      visibleSet.has(cat.id) || cat.id === constants.RECENT_CATALOG_ID)
   };
 }
 

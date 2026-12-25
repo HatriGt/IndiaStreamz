@@ -138,25 +138,19 @@ app.get('/configure', configureHandler);
 // API endpoint to create token and generate addon URL
 app.post('/api/create-token', async (req, res) => {
   try {
-    let { torboxApiKey, torboxApiUrl, visibleCatalogs, seriesLanguages } = req.body;
+    let { torboxApiKey, torboxApiUrl, visibleCatalogs, seriesLanguages, options } = req.body;
     
-    if (!torboxApiKey) {
-      return res.status(400).json({ success: false, error: 'Torbox API key is required' });
-    }
-    
-    // Clean API key: trim whitespace and remove control characters
-    torboxApiKey = torboxApiKey.trim().replace(/[\r\n\t]/g, '');
-    
-    if (!torboxApiKey) {
-      return res.status(400).json({ success: false, error: 'Torbox API key cannot be empty' });
-    }
-    
+    // No key = plain torrent (P2P) mode: streams go to the player's own
+    // torrent engine instead of TorBox.
+    torboxApiKey = typeof torboxApiKey === 'string' ? torboxApiKey.trim().replace(/[\r\n\t]/g, '') : '';
+
     // Create token (with encryption and persistence)
     const { token, encrypted } = await tokenManager.createToken(
       torboxApiKey,
       torboxApiUrl || constants.TORBOX_API_URL,
       visibleCatalogs,
-      seriesLanguages
+      seriesLanguages,
+      options
     );
     
     // Generate unique addon URL with token
@@ -180,13 +174,13 @@ app.post('/api/create-token', async (req, res) => {
 // API endpoint to update catalog visibility for existing token
 app.post('/api/update-token-catalogs', async (req, res) => {
   try {
-    const { token, visibleCatalogs, seriesLanguages } = req.body;
+    const { token, visibleCatalogs, seriesLanguages, options } = req.body;
     
     if (!token) {
       return res.status(400).json({ success: false, error: 'Token is required' });
     }
     
-    const updated = await tokenManager.updateTokenCatalogs(token, visibleCatalogs, seriesLanguages);
+    const updated = await tokenManager.updateTokenCatalogs(token, visibleCatalogs, seriesLanguages, options);
     if (!updated) {
       return res.status(404).json({ success: false, error: 'Invalid token' });
     }
@@ -216,7 +210,8 @@ app.get('/api/token-config', async (req, res) => {
     res.json({
       success: true,
       visibleCatalogs: config.visibleCatalogs || [],
-      seriesLanguages: config.seriesLanguages || []
+      seriesLanguages: config.seriesLanguages || [],
+      options: config.options
     });
   } catch (error) {
     logger.error(`[TOKEN] Failed to get token config:`, error);
@@ -230,7 +225,18 @@ scheduler.start();
 
 // Secret route to trigger rescrape
 // Usage: GET /api/rescrape?secret=YOUR_SECRET_TOKEN
-app.get('/api/rescrape', async (req, res) => {
+// Admin endpoints: a few attempts per window per IP, to stop secret guessing.
+const adminRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: { success: false, error: 'Too many admin requests. Try again later.' },
+  standardHeaders: true,
+  legacyHeaders: false,
+  validate: { trustProxy: false },
+  keyGenerator: (req) => req.ip || 'unknown'
+});
+
+app.get('/api/rescrape', adminRateLimiter, async (req, res) => {
   try {
     const auth = verifyAdminSecret(req.query.secret);
     if (!auth.ok) {
@@ -335,6 +341,9 @@ app.get('/stremio/:token/:encrypted/catalog/:type/*', async (req, res) => {
   if (tokenConfig && Array.isArray(tokenConfig.seriesLanguages) && tokenConfig.seriesLanguages.length > 0) {
     extra.configuredSeriesLanguages = tokenConfig.seriesLanguages;
   }
+  if (tokenConfig && Array.isArray(tokenConfig.visibleCatalogs) && tokenConfig.visibleCatalogs.length > 0) {
+    extra.configuredMovieLanguages = tokenConfig.visibleCatalogs;
+  }
 
   logger.debug(`[TOKEN CATALOG] Request for ${type}/${id} - Extra: ${JSON.stringify(extra)}`);
   try {
@@ -354,6 +363,8 @@ const addonInterface = addonBuilder(manifest)
   .defineCatalogHandler(catalogHandler)
   .defineMetaHandler(metaHandler)
   .defineStreamHandler(streamHandler)
+  // Bundled subtitles need the user's TorBox account: only the token routes serve them.
+  .defineSubtitlesHandler(async () => ({ subtitles: [] }))
   .getInterface();
 
 app.get('/stremio/:token/:encrypted/meta/:type/:id.json', async (req, res) => {
@@ -401,17 +412,55 @@ app.get('/stremio/:token/:encrypted/stream/:type/:id.json', async (req, res) => 
   }
 });
 
+// Subtitles bundled in the title's torrents (once they are in the user's TorBox)
+const subtitlesHandler = require('./addon/subtitles-handler');
+app.get(['/stremio/:token/:encrypted/subtitles/:type/:id.json', '/stremio/:token/:encrypted/subtitles/:type/:id/:extra.json'], async (req, res) => {
+  const { token, encrypted, type, id } = req.params;
+  const config = tokenManager.getConfigForToken(token);
+  if (!config) return res.json({ subtitles: [] });
+  const data = await subtitlesHandler({
+    type,
+    id,
+    extra: { ...config, token, encrypted, baseUrl: getBaseUrl(req) }
+  });
+  res.setHeader('Cache-Control', 'private, max-age=300');
+  res.json(data);
+});
+
+// Subtitle file download: redirect to a fresh TorBox link for that file
+app.get('/stremio/:token/:encrypted/subfile/:torrentId/:fileId', proxyRateLimiter, async (req, res) => {
+  const { token, torrentId, fileId } = req.params;
+  const config = tokenManager.getConfigForToken(token);
+  if (!config || !config.torboxApiKey) return res.status(401).json({ error: 'Invalid token' });
+  if (!/^\d+$/.test(torrentId) || !/^\d+$/.test(fileId)) return res.status(400).json({ error: 'Invalid ids' });
+  const TorboxClient = require('./integrations/torbox-client');
+  const torbox = new TorboxClient(config.torboxApiKey, config.torboxApiUrl || constants.TORBOX_API_URL);
+  const url = await torbox.getDownloadUrl(Number(torrentId), Number(fileId));
+  if (!url) return res.status(502).json({ error: 'Could not get subtitle file from TorBox' });
+  res.redirect(302, url);
+});
+
 // IMPORTANT: Register a test route to verify Express routing works
 app.get('/test', (req, res) => {
   res.json({ message: 'Express routes are working!', routes: ['/configure', '/test'] });
 });
 
 // Health check endpoint (for Dokploy/reverse proxy)
+// Health check endpoint (for Dokploy/reverse proxy). Always 200 while the
+// process is up; `scrape` shows whether the catalog is being refreshed.
 app.get('/health', (req, res) => {
-  res.json({ 
-    status: 'ok', 
+  const last = scheduler.lastScrape;
+  res.json({
+    status: 'ok',
+    version: constants.ADDON_VERSION,
     timestamp: new Date().toISOString(),
-    port: constants.PORT 
+    uptimeSec: Math.round(process.uptime()),
+    port: constants.PORT,
+    scrape: {
+      running: scheduler.isRunning,
+      last: last || null,
+      stale: last ? (Date.now() - Date.parse(last.finishedAt)) > constants.SCRAPE_STALE_AFTER_MS : null
+    }
   });
 });
 
@@ -438,7 +487,7 @@ app.get('/api/cache/list', async (req, res) => {
 
 // API endpoint to trigger full replacement scrape (clears cache and rescrapes everything)
 // Usage: GET /api/cache/full-replace?secret=YOUR_SECRET_TOKEN
-app.get('/api/cache/full-replace', async (req, res) => {
+app.get('/api/cache/full-replace', adminRateLimiter, async (req, res) => {
   try {
     const auth = verifyAdminSecret(req.query.secret);
     if (!auth.ok) {

@@ -3,12 +3,32 @@ const logger = require('../utils/logger');
 const constants = require('../utils/constants');
 const TamilMVScraper = require('../scraper/tamilmv-scraper');
 const fileCache = require('../cache/file-cache');
+const alerts = require('../utils/alerts');
 
 class ScraperScheduler {
   constructor() {
     this.scraper = new TamilMVScraper();
     this.isRunning = false;
     this.cronJob = null;
+    // Outcome of the last scrape, reported by /health.
+    this.lastScrape = null;
+  }
+
+  recordResult(kind, startTime, { ok, movies = 0, series = 0, error = null }) {
+    this.lastScrape = {
+      kind,
+      ok,
+      finishedAt: new Date().toISOString(),
+      durationSec: Math.round((Date.now() - startTime) / 1000),
+      movies,
+      series,
+      error
+    };
+    if (!ok) {
+      alerts.notify(`IndiaStreamz ${kind} scrape failed: ${error || 'unknown error'}`);
+    } else if (movies + series === 0) {
+      alerts.notify(`IndiaStreamz ${kind} scrape found nothing - the source site may be down or have changed its layout.`);
+    }
   }
 
   /**
@@ -91,6 +111,7 @@ class ScraperScheduler {
         // Nothing scraped (e.g. dead source domain / network block). Keep the
         // existing cache rather than clearing it and blanking the whole addon.
         logger.warn('No data scraped - keeping existing cache to avoid a blank catalog');
+        this.recordResult('scheduled', startTime, { ok: true });
         return;
       }
 
@@ -106,6 +127,7 @@ class ScraperScheduler {
         
         logger.success(`=== Scrape completed successfully in ${duration}s ===`);
         logger.info(`Languages: ${languageCount}, Movies: ${totalMovies}, Series: ${totalSeries}`);
+        this.recordResult('scheduled', startTime, { ok: true, movies: totalMovies, series: totalSeries });
       } else {
         throw new Error('Failed to update cache');
       }
@@ -114,6 +136,7 @@ class ScraperScheduler {
       logger.error('Error details:', error.message);
       logger.error('Stack:', error.stack);
       logger.warn('Scrape failed - existing cache left untouched; catalog stays live until next successful scrape');
+      this.recordResult('scheduled', startTime, { ok: false, error: error.message });
     } finally {
       this.isRunning = false;
       const duration = ((Date.now() - startTime) / 1000).toFixed(2);
@@ -172,11 +195,13 @@ class ScraperScheduler {
         
         logger.success(`=== Full replacement scrape completed successfully in ${duration}s ===`);
         logger.info(`Languages: ${languageCount}, Movies: ${totalMovies}, Series: ${totalSeries}`);
+        this.recordResult('full', startTime, { ok: true, movies: totalMovies, series: totalSeries });
       } else {
         throw new Error('Failed to replace cache');
       }
     } catch (error) {
       logger.error('=== Full replacement scrape failed ===');
+      this.recordResult('full', startTime, { ok: false, error: error.message });
       logger.error('Error details:', error.message);
       logger.error('Stack:', error.stack);
       throw error; // Re-throw so caller can handle it

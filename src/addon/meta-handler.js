@@ -24,6 +24,45 @@ function withImdbIds(meta, internalId, imdbId) {
   return { ...meta, id: imdbId, videos };
 }
 
+/**
+ * Fill the newer Stremio meta fields from what TMDB gave us at scrape time:
+ * `trailerStreams` (playable YouTube trailers), `links` (rating, genres,
+ * cast and directors as tappable chips) and a readable runtime.
+ */
+function withDetailFields(meta) {
+  const out = { ...meta };
+  const trailers = Array.isArray(meta.trailers) ? meta.trailers : [];
+  if (!Array.isArray(out.trailerStreams) && trailers.length > 0) {
+    out.trailerStreams = trailers
+      .filter((t) => t && t.source)
+      .map((t) => ({ title: meta.name ? `${meta.name} - Trailer` : 'Trailer', ytId: t.source }));
+  }
+
+  if (!Array.isArray(out.links)) {
+    const links = [];
+    const imdbId = meta.imdb_id;
+    if (meta.imdbRating && imdbId) {
+      links.push({ name: String(meta.imdbRating), category: 'imdb', url: `https://imdb.com/title/${imdbId}` });
+    }
+    const search = (q) => `stremio:///search?search=${encodeURIComponent(q)}`;
+    for (const genre of Array.isArray(meta.genres) ? meta.genres : []) {
+      links.push({ name: genre, category: 'Genres', url: search(genre) });
+    }
+    for (const person of (Array.isArray(meta.cast) ? meta.cast : []).slice(0, 10)) {
+      links.push({ name: person, category: 'Cast', url: search(person) });
+    }
+    for (const person of Array.isArray(meta.director) ? meta.director : []) {
+      links.push({ name: person, category: 'Directors', url: search(person) });
+    }
+    if (links.length > 0) out.links = links;
+  }
+
+  if (typeof out.runtime === 'number' && out.runtime > 0) {
+    out.runtime = `${out.runtime} min`;
+  }
+  return out;
+}
+
 async function handleMeta({ type, id }) {
   try {
     logger.debug(`[META] Request received: type=${type}, id=${id}`);
@@ -65,7 +104,7 @@ async function handleMeta({ type, id }) {
       content = withImdbIds(content, contentId, id);
     }
     return {
-      meta: withSizedImages(content),
+      meta: withDetailFields(withSizedImages(content)),
       cacheMaxAge: constants.META_CACHE_MAX_AGE
     };
   } catch (error) {
@@ -75,4 +114,5 @@ async function handleMeta({ type, id }) {
 }
 
 module.exports = handleMeta;
+module.exports.withDetailFields = withDetailFields;
 

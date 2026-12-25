@@ -1,0 +1,10 @@
+services:
+  einthusan-proxy:
+    build: .
+    restart: unless-stopped
+    environment:
+      UPSTREAM: https://einthusan.asaddon.com
+      # Set to your public URL if the reverse proxy doesn't send X-Forwarded-Host
+      # PUBLIC_URL: https://einthusan.example.com
+    ports:
+      - "8080:8080"

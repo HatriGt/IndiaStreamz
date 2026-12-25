@@ -3,6 +3,7 @@ module.exports = {
   // domain can be swapped without a code change/redeploy; default to the current live one.
   BASE_URL: process.env.SOURCE_BASE_URL || 'https://www.1tamilmv.pizza/',
   
+  RECENT_CATALOG_ID: 'recent',
   LANGUAGES: {
     TAMIL: 'tamil',
     TELUGU: 'telugu',
@@ -43,6 +44,7 @@ module.exports = {
   },
   
   SCRAPE_INTERVAL: '0 */4 * * *', // Every 4 hours
+  SCRAPE_STALE_AFTER_MS: 12 * 60 * 60 * 1000, // /health flags the catalog stale after 3 missed runs
   
   CACHE_DIR: process.env.CACHE_DIR || 'cache',
   CACHE_CATALOGS_DIR: `${process.env.CACHE_DIR || 'cache'}/catalogs`,
@@ -81,7 +83,7 @@ module.exports = {
   ADDON_ID: 'com.indiastreamz.tamilmv',
   ADDON_NAME: 'IndiaStreamz',
   ADDON_DESCRIPTION: 'TamilMV movies by language and quality',
-  ADDON_VERSION: '1.1.0',
+  ADDON_VERSION: '1.2.0',
   
   TORBOX_API_URL: 'https://api.torbox.app',
   TORBOX_TIMEOUT: 30000, // 30 seconds

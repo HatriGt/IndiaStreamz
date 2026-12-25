@@ -199,3 +199,23 @@ This addon is for educational purposes. Ensure compliance with local laws and we
 Catalog items use the title's IMDb id (`tt...`) when TMDB matched one, so clients such as Nuvio show their own metadata, Trakt sync and subtitles, and other addons can serve streams for the same title. The addon answers stream requests for `tt` ids (`tt123` for movies, `tt123:season:episode` for series) by mapping them back to the cached TamilMV releases. Titles without an IMDb match keep their internal ids.
 
 Titles cached before this change have no IMDb id stored. Run a full re-scrape once (`/api/cache/full-replace`) to populate them.
+
+## Playback settings (v1.2)
+
+Set on the configure page; existing addon URLs can be updated there without reinstalling.
+
+- **Playback: Converted stream** (default) plays TorBox's HLS stream: works on every device, but has one audio track and no built-in subtitles.
+- **Playback: Original file** plays the release file itself, keeping every audio track and built-in subtitle. Needs an MKV-capable player (Nuvio, Stremio desktop/Android).
+- **Only show cached streams** hides torrents TorBox would have to download first.
+- **No TorBox key**: streams go to the player's own torrent engine (P2P).
+
+Other additions:
+
+- **Subtitles**: subtitle files shipped inside a torrent are offered once that torrent is in your TorBox account (after the first play).
+- **Recently Added** row: newest movies across your selected languages.
+- **Meta**: trailers, rating, genre/cast/director links, runtime.
+- **TorBox rate limits (429)**: retried once; if TorBox still fails, the last working link for that title is replayed.
+- **`/health`** reports version, uptime and the last scrape (`ok`, counts, `stale` after 12h).
+- **Alerts**: set `ALERT_WEBHOOK_URL` (Discord or Slack webhook) to be notified when a scrape fails or finds nothing.
+- Admin endpoints are limited to 10 requests per 15 minutes per IP.
+- `tools/einthusan-proxy/`: a small reverse proxy for running the Einthusan addon from a VPS (see its README).

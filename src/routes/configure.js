@@ -19,6 +19,33 @@ const seriesLangCheckboxesHtml = CATALOG_OPTIONS.map(c =>
   `<label class="checkbox-label"><input type="checkbox" name="seriesLang" value="${c.id}" checked> ${c.name}</label>`
 ).join('');
 
+// Playback options block; `prefix` keeps ids unique between the two forms.
+function optionsHtml(prefix) {
+  return `
+      <div class="form-group catalog-group">
+        <div class="section-label">Playback</div>
+        <label class="checkbox-label"><input type="radio" name="${prefix}playback" value="hls" checked> Converted stream (plays on every device; one audio track, no built-in subtitles)</label>
+        <label class="checkbox-label"><input type="radio" name="${prefix}playback" value="direct"> Original file (keeps every audio track and built-in subtitles; needs a player that handles MKV, like Nuvio or Stremio desktop)</label>
+        <label class="checkbox-label" style="margin-top:10px"><input type="checkbox" id="${prefix}cachedOnly"> Only show streams TorBox has cached (instant play, no waiting)</label>
+      </div>`;
+}
+
+function readOptionsScript() {
+  return `
+    function readOptions(prefix) {
+      const picked = document.querySelector('input[name="' + prefix + 'playback"]:checked');
+      return {
+        playback: picked ? picked.value : 'hls',
+        cachedOnly: document.getElementById(prefix + 'cachedOnly').checked
+      };
+    }
+    function setOptions(prefix, options) {
+      const o = options || {};
+      document.querySelectorAll('input[name="' + prefix + 'playback"]').forEach(function(r) { r.checked = r.value === (o.playback || 'hls'); });
+      document.getElementById(prefix + 'cachedOnly').checked = !!o.cachedOnly;
+    }`;
+}
+
 module.exports = (req, res) => {
   try {
     logger.info('[CONFIGURE] Route handler called');
@@ -142,14 +169,15 @@ module.exports = (req, res) => {
   <div class="container">
     <h1>IndiaStreamz Configuration</h1>
     <h3>Generate your addon URL</h3>
-    <p>Enter your Torbox API key to generate a unique addon URL:</p>
+    <p>Pick your settings and generate a unique addon URL:</p>
     
     <form id="configForm">
       <div class="form-group">
-        <label for="torboxApiKey">Torbox API Key *</label>
-        <input type="text" id="torboxApiKey" name="torboxApiKey" placeholder="Enter your Torbox API key" required>
-        <div class="info">Get your API key from your Torbox account settings</div>
+        <label for="torboxApiKey">Torbox API Key (optional)</label>
+        <input type="text" id="torboxApiKey" name="torboxApiKey" placeholder="Enter your Torbox API key">
+        <div class="info">Get your API key from your Torbox account settings. Leave empty to play torrents directly (P2P, slower, no debrid account needed).</div>
       </div>
+${optionsHtml('')}
       
       <div class="form-group catalog-group">
         <div class="section-label">Movie catalogs to display (uncheck to hide):</div>
@@ -184,8 +212,8 @@ module.exports = (req, res) => {
     </div>
     
     <div class="divider">
-      <h3>Update catalog preferences</h3>
-      <p>Already have an addon URL? Paste it below to change which catalogs are visible:</p>
+      <h3>Update preferences</h3>
+      <p>Already have an addon URL? Paste it below to change catalogs and playback settings:</p>
       <form id="updateForm">
         <div class="form-group">
           <label for="addonUrlInput">Your Addon URL</label>
@@ -200,6 +228,7 @@ module.exports = (req, res) => {
           <div class="section-label">Series languages (shown in the Series row):</div>
           <div id="updateSeriesLangCheckboxes">${seriesLangCheckboxesHtml}</div>
         </div>
+${optionsHtml('update_')}
         <button type="submit">Update Preferences</button>
         <div class="loading" id="updateLoading">Updating...</div>
       </form>
@@ -222,15 +251,12 @@ module.exports = (req, res) => {
       window.__toastTimer = setTimeout(function() { t.className = t.className.replace('show', '').trim(); }, 2600);
     }
     const allCatalogIds = ${JSON.stringify(CATALOG_OPTIONS.map(c => c.id))};
+${readOptionsScript()}
     
     document.getElementById('configForm').addEventListener('submit', async function(e) {
       e.preventDefault();
       const apiKey = document.getElementById('torboxApiKey').value.trim();
       
-      if (!apiKey) {
-        showToast('Please enter your Torbox API key', 'err');
-        return;
-      }
       
       const checkboxes = document.querySelectorAll('#catalogCheckboxes input[name="catalog"]:checked');
       const checked = Array.from(checkboxes).map(cb => cb.value);
@@ -251,7 +277,7 @@ module.exports = (req, res) => {
         const response = await fetch('/api/create-token', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ torboxApiKey: apiKey, visibleCatalogs: visibleCatalogs, seriesLanguages: seriesLanguages })
+          body: JSON.stringify({ torboxApiKey: apiKey, visibleCatalogs: visibleCatalogs, seriesLanguages: seriesLanguages, options: readOptions('') })
         });
         
         const data = await response.json();
@@ -324,6 +350,7 @@ module.exports = (req, res) => {
         if (data.success) {
           setUpdateCheckboxes(data.visibleCatalogs);
           setUpdateSeriesLangCheckboxes(data.seriesLanguages);
+          setOptions('update_', data.options);
           showToast('Preferences loaded', 'ok');
         } else {
           showToast('Could not load: ' + (data.error || 'Invalid token'), 'err');
@@ -362,7 +389,7 @@ module.exports = (req, res) => {
         const response = await fetch('/api/update-token-catalogs', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: token, visibleCatalogs: visibleCatalogs, seriesLanguages: seriesLanguages })
+          body: JSON.stringify({ token: token, visibleCatalogs: visibleCatalogs, seriesLanguages: seriesLanguages, options: readOptions('update_') })
         });
         
         const data = await response.json();
