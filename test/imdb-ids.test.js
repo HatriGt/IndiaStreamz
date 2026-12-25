@@ -142,3 +142,31 @@ test('URL streams drop the .mkv filename hint; text is normalised', () => {
   const torrent = toTorrentStream({ ...raw, infoHash: H1, externalUrl: magnet(H1, '1080p') });
   assert.equal(torrent.behaviorHints.filename, 'Movie Telugu HQ Tam + Tel - (DD+5.1 and AAC) - ESub.mkv');
 });
+
+test('proxy reuses a resolved playback URL without calling TorBox again', async () => {
+  const proxy = require('../src/routes/proxy-stream');
+  const tokenManager = require('../src/utils/token-manager');
+  const TorboxClient = require('../src/integrations/torbox-client');
+  const { encodeMagnet } = require('../src/utils/magnet-encoder');
+  const origCfg = tokenManager.getConfigForToken;
+  const origList = TorboxClient.prototype.getMyTorrents;
+  let calls = 0;
+  tokenManager.getConfigForToken = () => ({ torboxApiKey: 'k' });
+  TorboxClient.prototype.getMyTorrents = async () => {
+    calls++;
+    return [{ hash: H2, hls_url: 'https://tb/play.m3u8' }];
+  };
+  const play = () => new Promise((resolve) => {
+    proxy({ params: { token: 'tok', magnetHash: encodeMagnet(magnet(H2, '2160p')) } },
+      { redirect: (status, url) => resolve({ status, url }), status: () => ({ json: resolve }) });
+  });
+  try {
+    proxy.playbackUrls.clear();
+    assert.deepEqual(await play(), { status: 302, url: 'https://tb/play.m3u8' });
+    assert.deepEqual(await play(), { status: 302, url: 'https://tb/play.m3u8' });
+    assert.equal(calls, 1);
+  } finally {
+    tokenManager.getConfigForToken = origCfg;
+    TorboxClient.prototype.getMyTorrents = origList;
+  }
+});

@@ -65,10 +65,15 @@ module.exports = {
   // is often 1.5MB+).
   TMDB_POSTER_SIZE: 'w342',
   TMDB_BACKDROP_SIZE: 'w1280',
-  // Per-user stream lists whose URLs are all our own proxy links don't expire,
-  // so clients may reuse them briefly instead of refetching on every open.
-  STREAM_PROXY_CACHE_MAX_AGE: 120,
-  STREAM_PROXY_STALE_REVALIDATE: 600,
+  // Per-user stream lists whose URLs are all our own proxy links don't expire
+  // (they resolve on play), so clients may reuse them. Only the ✅/⏳ labels
+  // and newly scraped qualities go stale meanwhile.
+  STREAM_PROXY_CACHE_MAX_AGE: 1800, // 30 minutes
+  STREAM_PROXY_STALE_REVALIDATE: 86400, // 1 day
+  // How long the proxy reuses a resolved TorBox playback URL per user+torrent,
+  // so replays and retries skip the TorBox API (and its rate limit).
+  PLAYBACK_URL_TTL_MS: 60 * 60 * 1000,
+  PLAYBACK_URL_MAX_ENTRIES: 1000,
   PAGE_SIZE: 100, // Stremio standard catalog page size
   
   PORT: process.env.PORT || 3005,

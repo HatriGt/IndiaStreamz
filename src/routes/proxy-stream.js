@@ -3,6 +3,34 @@ const constants = require('../utils/constants');
 const TorboxClient = require('../integrations/torbox-client');
 const tokenManager = require('../utils/token-manager');
 const { decodeMagnet } = require('../utils/magnet-encoder');
+const crypto = require('crypto');
+
+// Resolved playback URLs, keyed by hashed API key + infoHash. Map keeps
+// insertion order, so the first key is the oldest (simple LRU).
+const playbackUrls = new Map();
+
+function playbackKey(apiKey, infoHash) {
+  const keyHash = crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 16);
+  return `${keyHash}:${infoHash}`;
+}
+
+function getPlaybackUrl(key) {
+  const hit = playbackUrls.get(key);
+  if (!hit) return null;
+  if (hit.expires <= Date.now()) {
+    playbackUrls.delete(key);
+    return null;
+  }
+  return hit.url;
+}
+
+function rememberPlaybackUrl(key, url) {
+  playbackUrls.delete(key);
+  playbackUrls.set(key, { url, expires: Date.now() + constants.PLAYBACK_URL_TTL_MS });
+  while (playbackUrls.size > constants.PLAYBACK_URL_MAX_ENTRIES) {
+    playbackUrls.delete(playbackUrls.keys().next().value);
+  }
+}
 
 /**
  * Proxy stream route handler
@@ -38,9 +66,25 @@ async function proxyStreamHandler(req, res) {
     
     // Initialize Torbox client
     const torbox = new TorboxClient(config.torboxApiKey, config.torboxApiUrl || constants.TORBOX_API_URL);
+    const infoHash = torbox.extractInfoHash(magnetLink);
+
+    // Replays and retries reuse the URL resolved earlier: no TorBox API calls.
+    const cacheKey = infoHash ? playbackKey(config.torboxApiKey, infoHash) : null;
+    const reused = cacheKey && getPlaybackUrl(cacheKey);
+    if (reused) {
+      logger.debug(`[PROXY] Reusing playback URL for ${infoHash.substring(0, 8)}...`);
+      return res.redirect(302, reused);
+    }
+    if (cacheKey) {
+      // Every successful path below ends in a redirect: remember its target.
+      const redirect = res.redirect.bind(res);
+      res.redirect = (status, url) => {
+        if (typeof url === 'string') rememberPlaybackUrl(cacheKey, url);
+        return redirect(status, url);
+      };
+    }
     
     // Check if torrent is already in mylist (avoid duplicate adds)
-    const infoHash = torbox.extractInfoHash(magnetLink);
     let myTorrents = null;
     let existingTorrent = null;
     
@@ -195,3 +239,4 @@ async function proxyStreamHandler(req, res) {
 }
 
 module.exports = proxyStreamHandler;
+module.exports.playbackUrls = playbackUrls;
