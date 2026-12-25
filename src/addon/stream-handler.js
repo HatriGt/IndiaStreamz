@@ -115,7 +115,54 @@ function toTorrentStream(stream) {
   if (!stream || !stream.infoHash) return stream;
   const { externalUrl, isCached, ...rest } = stream;
   const sources = magnetSources(sanitizeMagnet(externalUrl), stream.infoHash);
-  return sources.length > 0 ? { ...rest, sources } : rest;
+  const cleaned = cleanStreamText(rest);
+  return sources.length > 0 ? { ...cleaned, sources } : cleaned;
+}
+
+/**
+ * Release names carry characters that trip some clients (Nuvio): non-breaking
+ * and zero-width spaces, and "&" / "[]" in behaviorHints.filename. Normalise
+ * the text fields so every stream parses the same way.
+ */
+function cleanText(value) {
+  if (typeof value !== 'string') return value;
+  return value
+    .replace(/[\u00A0\u2000-\u200B\u202F\u205F\u3000\uFEFF]/g, ' ')
+    .replace(/[ \t]{2,}/g, ' ');
+}
+
+function cleanFilename(name) {
+  return cleanText(name)
+    .replace(/&/g, 'and')
+    .replace(/[[\]{}<>|"#%?*\\]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
+function cleanStreamText(stream) {
+  const out = { ...stream };
+  if (out.name) out.name = cleanText(out.name);
+  if (out.description) out.description = cleanText(out.description);
+  if (out.behaviorHints) {
+    out.behaviorHints = { ...out.behaviorHints };
+    if (out.behaviorHints.filename) {
+      out.behaviorHints.filename = cleanFilename(out.behaviorHints.filename);
+    }
+  }
+  return out;
+}
+
+/**
+ * URL streams play whatever TorBox serves (usually an HLS playlist), not the
+ * release's .mkv: a filename hint would make players pick the wrong demuxer.
+ */
+function forUrlPlayback(stream) {
+  const out = cleanStreamText(stream);
+  if (out.url && out.behaviorHints && out.behaviorHints.filename) {
+    const { filename, ...hints } = out.behaviorHints;
+    out.behaviorHints = hints;
+  }
+  return out;
 }
 
 /**
@@ -396,10 +443,11 @@ async function convertStreams(cachedStreams, torbox, token, encrypted, baseUrl) 
   });
 
   // isCached is internal only (not part of the Stremio stream format)
-  return sortStreams(convertedStreams).map(({ isCached, ...stream }) => stream);
+  return sortStreams(convertedStreams).map(({ isCached, ...stream }) => forUrlPlayback(stream));
 }
 
 module.exports = handleStream;
 module.exports.qualityRank = qualityRank;
 module.exports.toTorrentStream = toTorrentStream;
+module.exports.forUrlPlayback = forUrlPlayback;
 

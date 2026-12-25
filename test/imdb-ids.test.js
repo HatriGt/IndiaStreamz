@@ -126,3 +126,19 @@ test('slow TorBox is capped by the stream budget; uncached streams use the proxy
     constants.STREAM_TORBOX_BUDGET_MS = budget;
   }
 });
+
+test('URL streams drop the .mkv filename hint; text is normalised', () => {
+  const { forUrlPlayback, toTorrentStream } = streamHandler;
+  const raw = {
+    name: '✅ 1080p',
+    description: 'Telugu\u00A0HQ',
+    behaviorHints: { filename: 'Movie Telugu\u00A0HQ [Tam + Tel] - (DD+5.1 & AAC) - ESub.mkv', videoSize: 5 }
+  };
+  const url = forUrlPlayback({ ...raw, url: 'https://x/proxy/abc' });
+  assert.equal(url.behaviorHints.filename, undefined);
+  assert.equal(url.behaviorHints.videoSize, 5);
+  assert.equal(url.description, 'Telugu HQ');
+
+  const torrent = toTorrentStream({ ...raw, infoHash: H1, externalUrl: magnet(H1, '1080p') });
+  assert.equal(torrent.behaviorHints.filename, 'Movie Telugu HQ Tam + Tel - (DD+5.1 and AAC) - ESub.mkv');
+});
