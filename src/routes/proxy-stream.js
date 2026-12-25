@@ -12,9 +12,19 @@ const { resolvePlaybackMode } = require('../utils/playback-mode');
 // rate limiting or down: an old link often still works, a 5xx never does.
 const playbackUrls = new Map();
 
-function playbackKey(apiKey, infoHash, mode = 'hls') {
+function playbackKey(apiKey, infoHash, mode = 'hls', episode = null) {
   const keyHash = crypto.createHash('sha256').update(apiKey).digest('hex').slice(0, 16);
-  return `${keyHash}:${mode}:${infoHash}`;
+  const ep = episode ? `:${episode.season}x${episode.episode}` : '';
+  return `${keyHash}:${mode}:${infoHash}${ep}`;
+}
+
+/**
+ * Episode hint from the proxy URL (`?ep=S:E`), added by the stream handler
+ * for series so season packs play the right file.
+ */
+function parseEpisode(value) {
+  const match = /^(\d{1,3}):(\d{1,4})$/.exec(String(value || ''));
+  return match ? { season: Number(match[1]), episode: Number(match[2]) } : null;
 }
 
 function getPlaybackUrl(key, { allowStale = false } = {}) {
@@ -43,19 +53,21 @@ function findTorrent(torrents, infoHash) {
  * the original file (all audio/subtitle tracks); if that fails it falls back
  * to TorBox's HLS stream so playback still starts.
  */
-function makeResolver(torbox, mode) {
+function makeResolver(torbox, mode, episode = null) {
   return async (torrentOrId) => {
     const torrentId = typeof torrentOrId === 'object' && torrentOrId
       ? (torrentOrId.torrent_id || torrentOrId.id)
       : torrentOrId;
     if (mode === 'direct') {
-      const direct = await torbox.getDirectFileUrl(torrentOrId);
+      const direct = await torbox.getDirectFileUrl(torrentOrId, episode);
       if (direct) return direct;
       logger.debug(`[PROXY] Direct link unavailable for ${torrentId}, falling back to HLS`);
-    } else if (typeof torrentOrId === 'object' && torrentOrId && (torrentOrId.hls_url || torrentOrId.stream_url)) {
+    } else if (!episode && typeof torrentOrId === 'object' && torrentOrId && (torrentOrId.hls_url || torrentOrId.stream_url)) {
+      // A torrent-level HLS link plays the first file: fine for movies, not
+      // for an episode inside a season pack.
       return torrentOrId.hls_url || torrentOrId.stream_url;
     }
-    return torbox.getStreamingUrl(torrentId);
+    return torbox.getHlsUrl(torrentOrId, episode);
   };
 }
 
@@ -96,11 +108,12 @@ async function proxyStreamHandler(req, res) {
 
     const mode = resolvePlaybackMode(tokenManager.normalizeOptions(config.options).playback, magnetLink);
     const torbox = new TorboxClient(config.torboxApiKey, config.torboxApiUrl || constants.TORBOX_API_URL);
-    const resolveUrl = makeResolver(torbox, mode);
+    const episode = parseEpisode(req.query && req.query.ep);
+    const resolveUrl = makeResolver(torbox, mode, episode);
     const infoHash = torbox.extractInfoHash(magnetLink);
 
     // Replays and retries reuse the URL resolved earlier: no TorBox API calls.
-    cacheKey = infoHash ? playbackKey(config.torboxApiKey, infoHash, mode) : null;
+    cacheKey = infoHash ? playbackKey(config.torboxApiKey, infoHash, mode, episode) : null;
     const reused = cacheKey && getPlaybackUrl(cacheKey);
     if (reused) {
       logger.debug(`[PROXY] Reusing playback URL for ${infoHash.substring(0, 8)}...`);
@@ -193,6 +206,7 @@ function sendStaleOr(res, cacheKey, status, body) {
 module.exports = proxyStreamHandler;
 module.exports.playbackUrls = playbackUrls;
 module.exports.playbackKey = playbackKey;
+module.exports.parseEpisode = parseEpisode;
 
 // Background warm-up: resolve the top stream's TorBox link while the user is
 // still looking at the stream list, so pressing play redirects instantly.
@@ -212,7 +226,9 @@ function warmPlayback(token, magnetHash) {
     redirect: noop,
     status: () => ({ json: noop })
   };
-  proxyStreamHandler({ params: { token, magnetHash } }, res).catch(noop);
+  const [hash, query] = String(magnetHash).split('?');
+  const ep = query ? new URLSearchParams(query).get('ep') : null;
+  proxyStreamHandler({ params: { token, magnetHash: hash }, query: ep ? { ep } : {} }, res).catch(noop);
   return true;
 }
 

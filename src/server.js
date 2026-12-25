@@ -17,7 +17,6 @@ const catalogHandler = require('./addon/catalog-handler');
 const metaHandler = require('./addon/meta-handler');
 const streamHandler = require('./addon/stream-handler');
 const ScraperScheduler = require('./scheduler/scraper-scheduler');
-const torboxConfig = require('./utils/torbox-config');
 const tokenManager = require('./utils/token-manager');
 const proxyStreamHandler = require('./routes/proxy-stream');
 const fileCache = require('./cache/file-cache');
@@ -99,32 +98,6 @@ app.use((req, res, next) => {
 
 // IMPORTANT: Register custom routes BEFORE serveHTTP
 // These routes must be registered early to ensure they're not overridden
-
-// Endpoint to set Torbox config manually (for testing/debugging)
-// Usage: GET /api/torbox-config?torboxApiKey=xxx
-app.get('/api/torbox-config', async (req, res) => {
-  if (req.query.torboxApiKey) {
-    let host = req.query.host || req.get('host') || 'localhost:3005';
-    host = torboxConfig.normalizeHost(host);
-    
-    const config = {
-      torboxApiKey: req.query.torboxApiKey,
-      torboxApiUrl: req.query.torboxApiUrl || constants.TORBOX_API_URL
-    };
-    
-    await torboxConfig.setConfig(host, config);
-    logger.info(`[CONFIG] ✅ Manually set Torbox config for host: ${host}`);
-    res.json({ success: true, message: `Torbox config saved for ${host}` });
-  } else {
-    // Return current config
-    const hosts = torboxConfig.getHosts();
-    const configs = {};
-    for (const host of hosts) {
-      configs[host] = await torboxConfig.getConfig(host);
-    }
-    res.json({ configs });
-  }
-});
 
 // Root route - redirect to configure page
 app.get('/', (req, res) => {

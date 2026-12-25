@@ -62,14 +62,40 @@ class TorboxClient {
   }
 
   /**
-   * Pick the main video file of a torrent (largest video), so direct playback
+   * Does a file name belong to season `season`, episode `episode`?
+   * Matches S01E02, S1.E2, 1x02, "Ep 02", "Episode 2", "E02".
+   */
+  static matchesEpisode(name, season, episode) {
+    const text = String(name || '').toLowerCase();
+    const s = Number(season);
+    const e = Number(episode);
+    const se = new RegExp(`s0*${s}[ ._-]*e(?:p)?0*${e}(?!\\d)`);
+    const x = new RegExp(`(?:^|[^\\d])0*${s}x0*${e}(?!\\d)`);
+    const epOnly = new RegExp(`(?:^|[^a-z])(?:e|ep|episode)[ ._-]*0*${e}(?!\\d)`);
+    if (se.test(text) || x.test(text)) return true;
+    // "Episode 2" without a season tag: only trust it when no other season is named
+    const otherSeason = /s0*(\d+)[ ._-]*e/.exec(text);
+    if (otherSeason && Number(otherSeason[1]) !== s) return false;
+    return epOnly.test(text);
+  }
+
+  /**
+   * Pick the video file to play: for an episode request, the file of that
+   * episode (season packs hold many); otherwise the largest video, so playback
    * never lands on a sample, .nfo or subtitle file.
+   * @param {object} torrent - TorBox torrent with `files`
+   * @param {{season:number, episode:number}|null} episode
    * @returns {number|null} TorBox file id
    */
-  static pickVideoFileId(torrent) {
+  static pickVideoFileId(torrent, episode = null) {
     const files = Array.isArray(torrent?.files) ? torrent.files : [];
-    const videos = files.filter((f) => /\.(mkv|mp4|avi|m4v|webm|mov|ts)$/i.test(f.short_name || f.name || ''));
-    const pool = videos.length > 0 ? videos : files;
+    const nameOf = (f) => f.short_name || f.name || '';
+    const videos = files.filter((f) => /\.(mkv|mp4|avi|m4v|webm|mov|ts)$/i.test(nameOf(f)));
+    let pool = videos.length > 0 ? videos : files;
+    if (episode && pool.length > 1) {
+      const matching = pool.filter((f) => TorboxClient.matchesEpisode(nameOf(f), episode.season, episode.episode));
+      if (matching.length > 0) pool = matching;
+    }
     if (pool.length === 0) return null;
     const best = pool.reduce((a, b) => ((b.size || 0) > (a.size || 0) ? b : a));
     return best.id ?? null;
@@ -123,14 +149,30 @@ class TorboxClient {
    * Direct-file URL for a torrent: picks the main video file and asks
    * requestdl for it.
    */
-  async getDirectFileUrl(torrentOrId) {
-    let torrent = typeof torrentOrId === 'object' ? torrentOrId : null;
+  async getDirectFileUrl(torrentOrId, episode = null) {
+    const { torrentId, fileId } = await this.resolveFile(torrentOrId, episode);
+    return this.getDownloadUrl(torrentId, fileId);
+  }
+
+  /**
+   * Torrent id + the file id to play (see pickVideoFileId). Fetches the file
+   * list when the torrent object doesn't carry one.
+   */
+  async resolveFile(torrentOrId, episode = null) {
+    let torrent = typeof torrentOrId === 'object' && torrentOrId ? torrentOrId : null;
     const torrentId = torrent ? (torrent.torrent_id || torrent.id) : torrentOrId;
-    if (!torrent || !Array.isArray(torrent.files)) {
+    if (!torrent || !Array.isArray(torrent.files) || torrent.files.length === 0) {
       torrent = (await this.getTorrent(torrentId)) || torrent;
     }
-    const fileId = TorboxClient.pickVideoFileId(torrent);
-    return this.getDownloadUrl(torrentId, fileId);
+    return { torrentId, fileId: TorboxClient.pickVideoFileId(torrent, episode) };
+  }
+
+  /**
+   * HLS stream for the chosen file of a torrent.
+   */
+  async getHlsUrl(torrentOrId, episode = null) {
+    const { torrentId, fileId } = await this.resolveFile(torrentOrId, episode);
+    return this.getStreamingUrl(torrentId, fileId ?? 0);
   }
 
   /**

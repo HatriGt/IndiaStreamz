@@ -2,7 +2,6 @@ const fileCache = require('../cache/file-cache');
 const logger = require('../utils/logger');
 const constants = require('../utils/constants');
 const TorboxClient = require('../integrations/torbox-client');
-const torboxConfig = require('../utils/torbox-config');
 const tokenManager = require('../utils/token-manager');
 const { encodeMagnet } = require('../utils/magnet-encoder');
 const imdbIndex = require('../cache/imdb-index');
@@ -91,7 +90,11 @@ async function handleStream({ type, id, extra }) {
     const encrypted = extra?.encrypted;
     
     const options = tokenManager.normalizeOptions(extra?.options);
-    const convertedStreams = await convertStreams(cachedStreams, torbox, token, encrypted, baseUrl, options);
+    // Series ids end in :season:episode; the proxy uses it to pick the right
+    // file out of season packs.
+    const epMatch = type === 'series' ? /:(\d+):(\d+)$/.exec(id) : null;
+    const episode = epMatch ? { season: Number(epMatch[1]), episode: Number(epMatch[2]) } : null;
+    const convertedStreams = await convertStreams(cachedStreams, torbox, token, encrypted, baseUrl, options, episode);
     return { streams: convertedStreams };
   } catch (error) {
     logger.error(`Error in stream handler:`, error);
@@ -228,12 +231,13 @@ function withTimeout(promise, ms, fallback) {
  * @param {string} baseUrl - The base URL of the server
  * @returns {string} - The proxy URL
  */
-function generateProxyUrl(magnetLink, token, encrypted, baseUrl) {
+function generateProxyUrl(magnetLink, token, encrypted, baseUrl, episode = null) {
   try {
     const encodedMagnet = encodeMagnet(magnetLink);
     // Use the encrypted part from the URL path
-    // Format: /stremio/:token/:encrypted/proxy/:magnetHash
-    return `${baseUrl}/stremio/${token}/${encrypted}/proxy/${encodedMagnet}`;
+    // Format: /stremio/:token/:encrypted/proxy/:magnetHash[?ep=S:E]
+    const ep = episode ? `?ep=${episode.season}:${episode.episode}` : '';
+    return `${baseUrl}/stremio/${token}/${encrypted}/proxy/${encodedMagnet}${ep}`;
   } catch (error) {
     logger.error(`[STREAM] Failed to generate proxy URL: ${error.message}`);
     return null;
@@ -304,7 +308,7 @@ function resolveCacheStatus(torbox, magnetLink, infraCacheMap, torrentsByHash) {
   };
 }
 
-async function convertStreams(cachedStreams, torbox, token, encrypted, baseUrl, options = tokenManager.DEFAULT_OPTIONS) {
+async function convertStreams(cachedStreams, torbox, token, encrypted, baseUrl, options = tokenManager.DEFAULT_OPTIONS, episode = null) {
   // Defensive: fix HTML-escaped magnets (&amp;) in cached data so stremio-core
   // does not silently drop streams with malformed externalUrl magnet URIs.
   cachedStreams = cachedStreams.map((s) =>
@@ -371,7 +375,7 @@ async function convertStreams(cachedStreams, torbox, token, encrypted, baseUrl, 
       // proxy URL never expires (it resolves on play), so a client that saved
       // it for "continue watching" can resume days later, and the user's API
       // key never has to travel in proxyHeaders.
-      const stableUrl = token && encrypted && baseUrl ? generateProxyUrl(magnetLink, token, encrypted, baseUrl) : null;
+      const stableUrl = token && encrypted && baseUrl ? generateProxyUrl(magnetLink, token, encrypted, baseUrl, episode) : null;
       if (stableUrl) {
         const notCachedNote = 'Not cached on TorBox - starts downloading on play';
         return {
@@ -446,7 +450,7 @@ async function convertStreams(cachedStreams, torbox, token, encrypted, baseUrl, 
         // No ready URL yet: the proxy resolves it on play (adding the torrent
         // to TorBox when it isn't cached). Without a proxy URL fall back to a
         // plain torrent stream.
-        const proxyUrl = token && encrypted && baseUrl ? generateProxyUrl(magnetLink, token, encrypted, baseUrl) : null;
+        const proxyUrl = token && encrypted && baseUrl ? generateProxyUrl(magnetLink, token, encrypted, baseUrl, episode) : null;
         if (!proxyUrl) {
           return { ...toTorrentStream({ ...stream, name: streamName }), isCached };
         }

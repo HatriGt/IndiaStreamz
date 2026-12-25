@@ -12,8 +12,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Trigger rescrape
+        env:
+          # Set in GitHub: Settings > Secrets and variables > Actions > RESCRAPE_SECRET
+          RESCRAPE_SECRET: ${{ secrets.RESCRAPE_SECRET }}
         run: |
-          response=$(curl -s -o /dev/null -w "%{http_code}" "https://indiastreamz.ajeethkumar.dev/api/rescrape?secret=11@Toppy")
+          if [ -z "$RESCRAPE_SECRET" ]; then
+            echo "RESCRAPE_SECRET is not set in the repository's Actions secrets"
+            exit 1
+          fi
+          response=$(curl -s -o /dev/null -w "%{http_code}" --get --data-urlencode "secret=$RESCRAPE_SECRET" "https://indiastreamz.ajeethkumar.dev/api/rescrape")
           if [ "$response" -ge 200 ] && [ "$response" -lt 300 ]; then
             echo "Rescrape triggered successfully (HTTP $response)"
           else

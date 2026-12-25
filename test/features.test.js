@@ -273,3 +273,69 @@ test('alternate titles are read from the post text', () => {
   assert.deepEqual(alternateTitles('Mahasakthi (2026) ( - 192Kbps & 2.0) : - Mookuthi Amman 2 (2026) ( - 192Kbps)', 'Mahasakthi'), ['Mookuthi Amman 2']);
   assert.deepEqual(alternateTitles('Fall (2022) ( - 640Kbps) : - Fall (2022) ( - 640Kbps)', 'Fall'), []);
 });
+
+test('episode names are matched in their usual forms', () => {
+  const m = TorboxClient.matchesEpisode;
+  assert.ok(m('Show.S01E02.1080p.mkv', 1, 2));
+  assert.ok(m('Show S1 E2 720p.mkv', 1, 2));
+  assert.ok(m('Show 1x02.mkv', 1, 2));
+  assert.ok(m('Show - EP 02 - Tamil.mkv', 1, 2));
+  assert.ok(m('Show Episode 2.mkv', 1, 2));
+  assert.ok(!m('Show.S01E12.mkv', 1, 2));
+  assert.ok(!m('Show.S02E02.mkv', 1, 2));
+  assert.ok(!m('Show EP 20.mkv', 1, 2));
+});
+
+test('season packs play the requested episode, not the largest file', () => {
+  const pack = {
+    files: [
+      { id: 10, short_name: 'Show.S01E01.mkv', size: 900 },
+      { id: 11, short_name: 'Show.S01E02.mkv', size: 500 },
+      { id: 12, short_name: 'Show.S01E03.mkv', size: 700 }
+    ]
+  };
+  assert.equal(TorboxClient.pickVideoFileId(pack, { season: 1, episode: 2 }), 11);
+  assert.equal(TorboxClient.pickVideoFileId(pack, { season: 1, episode: 9 }), 10); // no match: largest
+  assert.equal(TorboxClient.pickVideoFileId(pack), 10);
+});
+
+test('series streams carry the episode to the proxy, which plays that file', async () => {
+  assert.deepEqual(proxy.parseEpisode('1:2'), { season: 1, episode: 2 });
+  assert.equal(proxy.parseEpisode('x'), null);
+
+  const streamsDir = path.resolve(constants.CACHE_STREAMS_DIR);
+  write(streamsDir, 'tamil-s:1:2', [{ name: '720p', infoHash: HB, externalUrl: magnet(HB) }]);
+  const restore = stubTorbox({ cached: new Map([[HB, true]]), mylist: [] });
+  try {
+    const res = await streamHandler({ type: 'series', id: 'tamil-s:1:2', extra: extra() });
+    assert.ok(res.streams[0].url.endsWith('?ep=1:2'), res.streams[0].url);
+  } finally {
+    restore();
+  }
+
+  const origCfg = tokenManager.getConfigForToken;
+  const origStream = TorboxClient.prototype.getStreamingUrl;
+  const restore2 = stubTorbox({
+    mylist: [{ id: 5, hash: HB, hls_url: 'https://tb/whole-pack.m3u8', files: [
+      { id: 1, short_name: 'Show.S01E01.mkv', size: 9 },
+      { id: 2, short_name: 'Show.S01E02.mkv', size: 5 }
+    ] }]
+  });
+  tokenManager.getConfigForToken = () => ({ torboxApiKey: 'k-ep', options: { playback: 'hls' } });
+  TorboxClient.prototype.getStreamingUrl = async (id, fileId) => `https://tb/${id}/${fileId}.m3u8`;
+  try {
+    proxy.playbackUrls.clear();
+    const out = await new Promise((resolve) => {
+      proxy({ params: { token: 'tok', magnetHash: encodeMagnet(magnet(HB)) }, query: { ep: '1:2' } }, {
+        setHeader() {},
+        redirect: (status, url) => resolve({ status, url }),
+        status: (code) => ({ json: (body) => resolve({ status: code, body }) })
+      });
+    });
+    assert.deepEqual(out, { status: 302, url: 'https://tb/5/2.m3u8' });
+  } finally {
+    tokenManager.getConfigForToken = origCfg;
+    TorboxClient.prototype.getStreamingUrl = origStream;
+    restore2();
+  }
+});
