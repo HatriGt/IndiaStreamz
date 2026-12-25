@@ -170,3 +170,23 @@ test('proxy reuses a resolved playback URL without calling TorBox again', async 
     TorboxClient.prototype.getMyTorrents = origList;
   }
 });
+
+test('cached streams with a direct TorBox link still get the stable proxy URL', async () => {
+  const TorboxClient = require('../src/integrations/torbox-client');
+  const orig = { mylist: TorboxClient.prototype.getMyTorrents, batch: TorboxClient.prototype.checkCachedBatch };
+  TorboxClient.prototype.getMyTorrents = async () => [{ hash: H2, cached: true, status: 'completed', hls_url: 'https://tb/expiring.m3u8' }];
+  TorboxClient.prototype.checkCachedBatch = async () => new Map();
+  try {
+    const res = await streamHandler({
+      type: 'movie', id: 'tt0000001',
+      extra: { torboxApiKey: 'k', token: 't', encrypted: 'e', baseUrl: 'https://x' }
+    });
+    const cached = res.streams[0];
+    assert.ok(cached.name.startsWith('✅'));
+    assert.ok(cached.url.startsWith('https://x/stremio/t/e/proxy/'));
+    assert.equal(cached.behaviorHints.proxyHeaders, undefined);
+  } finally {
+    TorboxClient.prototype.getMyTorrents = orig.mylist;
+    TorboxClient.prototype.checkCachedBatch = orig.batch;
+  }
+});
