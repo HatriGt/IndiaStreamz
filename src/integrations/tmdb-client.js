@@ -28,6 +28,8 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 class TMDBClient {
   static MAX_RETRIES = 3;
+  static MIN_TITLE_SCORE = 30;
+  static MIN_MATCH_SCORE = 60;
 
   /**
    * Rate-limited GET with retries on 429 and transient network errors.
@@ -469,87 +471,96 @@ class TMDBClient {
   }
 
   /**
-   * Find best match from search results using fuzzy matching
-   * @param {Array} searchResults - TMDB search results
-   * @param {string} originalTitle - Original movie title from scraper
-   * @param {number|null} year - Release year
-   * @returns {Object|null} - Best matching result or null
+   * Normalise a title for comparison. Keeps letters of every script (a
+   * Japanese or Tamil-script title must not collapse to "" and then
+   * "match" everything) and drops punctuation, spaces and accents.
    */
-  findBestMatch(searchResults, originalTitle, year = null) {
-    if (!searchResults || searchResults.length === 0) {
-      logger.debug(`[TMDB] No search results for "${originalTitle}"`);
-      return null;
-    }
+  static normalizeTitle(str) {
+    return String(str || '')
+      .normalize('NFKD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .replace(/&/g, 'and')
+      .replace(/[^\p{L}\p{N}]/gu, '');
+  }
 
-    logger.debug(`[TMDB] Matching "${originalTitle}" (year: ${year || 'none'})`);
-    logger.debug(`[TMDB] Found ${searchResults.length} results`);
-
-    // Normalize titles for comparison (more aggressive normalization)
-    const normalize = (str) => {
-      return str.toLowerCase()
-        .replace(/[^a-z0-9]/g, '') // Remove all non-alphanumeric
-        .replace(/\s+/g, ''); // Remove all spaces
-    };
-
-    const originalNormalized = normalize(originalTitle);
-
-    // Score each result
-    const scoredResults = searchResults.map(result => {
-      let score = 0;
-
-      // Title similarity
-      const resultTitle = normalize(result.title || '');
-      
-      if (resultTitle === originalNormalized) {
-        score += 100; // Exact match
-      } else if (resultTitle.includes(originalNormalized) || originalNormalized.includes(resultTitle)) {
-        score += 60; // One contains the other (increased from 50)
-      } else {
-        // Calculate similarity percentage
-        const similarity = this.calculateSimilarity(resultTitle, originalNormalized);
-        score += similarity * 40; // Max 40 points for similarity (increased from 30)
-      }
-
-      // Year match bonus (more important)
-      if (year && result.release_date) {
-        const resultYear = parseInt(result.release_date.substring(0, 4));
-        if (resultYear === year) {
-          score += 30; // Exact year match (increased from 20)
-        } else if (Math.abs(resultYear - year) <= 1) {
-          score += 15; // Close year match (increased from 10)
+  /**
+   * Title-only score of one TMDB result against the names we know the film
+   * by: 100 exact, 60 when one contains the other and they are of similar
+   * length (so "Fall" does not match "Fallen Angels: The Return"), else
+   * up to 40 by edit-distance similarity.
+   */
+  titleScore(candidateTitles, queryTitles) {
+    let best = 0;
+    for (const rawCandidate of candidateTitles) {
+      const candidate = TMDBClient.normalizeTitle(rawCandidate);
+      if (!candidate) continue;
+      for (const rawQuery of queryTitles) {
+        const query = TMDBClient.normalizeTitle(rawQuery);
+        if (!query) continue;
+        let score;
+        if (candidate === query) {
+          score = 100;
+        } else {
+          const [shorter, longer] = candidate.length <= query.length ? [candidate, query] : [query, candidate];
+          if (longer.includes(shorter) && shorter.length >= 4 && shorter.length / longer.length >= 0.6) {
+            score = 60;
+          } else {
+            score = this.calculateSimilarity(candidate, query) * 40;
+          }
         }
+        best = Math.max(best, score);
       }
+    }
+    return best;
+  }
 
-      // Popularity bonus
-      if (result.popularity) {
-        score += Math.min(result.popularity / 50, 15); // Max 15 points (increased from 10)
+  /**
+   * Pick the TMDB result for a title, or null when nothing is convincing.
+   * A wrong poster/IMDb id is worse than none: it shows the wrong film and
+   * merges our streams into someone else's title. A result must resemble the
+   * title (title score >= MIN_TITLE_SCORE) and reach MIN_MATCH_SCORE overall;
+   * a release year more than 2 years off rules a result out.
+   */
+  pickBestResult(searchResults, queryTitles, year, { titleFields, dateField, kind }) {
+    const queries = (Array.isArray(queryTitles) ? queryTitles : [queryTitles]).filter(Boolean);
+    if (!searchResults || searchResults.length === 0 || queries.length === 0) return null;
+
+    const scored = searchResults.map((result) => {
+      const tScore = this.titleScore(titleFields.map((f) => result[f]), queries);
+      let score = tScore;
+      const resultYear = parseInt(String(result[dateField] || '').substring(0, 4), 10);
+      if (year && Number.isFinite(resultYear)) {
+        const diff = Math.abs(resultYear - year);
+        if (diff === 0) score += 30;
+        else if (diff === 1) score += 15;
+        else if (diff > 2) score -= 60; // different film (remakes share titles)
       }
+      if (result.popularity) score += Math.min(result.popularity / 50, 10);
+      return { result, score, tScore };
+    }).sort((a, b) => b.score - a.score);
 
-      return { result, score };
-    });
-
-    // Sort by score (highest first)
-    scoredResults.sort((a, b) => b.score - a.score);
-
-    // Lower threshold from 30 to 20 for better matching
-    const bestMatch = scoredResults[0];
-    if (bestMatch && bestMatch.score >= 20) {
-      logger.info(`[TMDB] ✓ Match: "${originalTitle}" -> "${bestMatch.result.title}" (score: ${bestMatch.score.toFixed(1)}, year: ${bestMatch.result.release_date?.substring(0,4) || 'no year'})`);
-      return bestMatch.result;
+    const best = scored.find((c) => c.tScore >= TMDBClient.MIN_TITLE_SCORE);
+    const label = (r) => r[titleFields[0]] || r[titleFields[1]] || '?';
+    if (best && best.score >= TMDBClient.MIN_MATCH_SCORE) {
+      logger.debug(`[TMDB] ✓ ${kind} match: "${queries[0]}" -> "${label(best.result)}" (score ${best.score.toFixed(1)})`);
+      return best.result;
     }
-
-    // If score is low but we have results, log and return first result anyway
-    if (bestMatch && bestMatch.score > 0) {
-      logger.warn(`[TMDB] ✗ Weak match: "${originalTitle}" -> "${bestMatch.result.title}" (score: ${bestMatch.score.toFixed(1)}, using anyway)`);
-      return bestMatch.result;
-    }
-
-    // No match found
-    logger.warn(`[TMDB] ✗ No match: "${originalTitle}" (best score: ${bestMatch?.score.toFixed(1) || 0})`);
-    if (searchResults.length > 0) {
-      logger.debug(`[TMDB] Top result: "${searchResults[0].title}" (${searchResults[0].release_date?.substring(0,4) || 'no year'})`);
-    }
+    const top = scored[0];
+    logger.info(`[TMDB] ✗ No confident ${kind} match for "${queries[0]}"${year ? ` (${year})` : ''}; best was "${label(top.result)}" (score ${top.score.toFixed(1)}, title ${top.tScore.toFixed(1)})`);
     return null;
+  }
+
+  findBestMatch(searchResults, queryTitles, year = null) {
+    return this.pickBestResult(searchResults, queryTitles, year, {
+      titleFields: ['title', 'original_title'], dateField: 'release_date', kind: 'movie'
+    });
+  }
+
+  findBestTVMatch(searchResults, queryTitles, year = null) {
+    return this.pickBestResult(searchResults, queryTitles, year, {
+      titleFields: ['name', 'original_name'], dateField: 'first_air_date', kind: 'series'
+    });
   }
 
   /**
@@ -730,83 +741,6 @@ class TMDBClient {
       // New fields from videos API
       trailers: trailers.length > 0 ? trailers : null
     };
-  }
-
-  /**
-   * Find best match from TV search results using fuzzy matching
-   * @param {Array} searchResults - TMDB TV search results
-   * @param {string} originalTitle - Original series title from scraper
-   * @param {number|null} year - First air date year
-   * @returns {Object|null} - Best matching result or null
-   */
-  findBestTVMatch(searchResults, originalTitle, year = null) {
-    if (!searchResults || searchResults.length === 0) {
-      return null;
-    }
-
-    // Normalize titles for comparison (more aggressive normalization)
-    const normalize = (str) => {
-      return str.toLowerCase()
-        .replace(/[^a-z0-9]/g, '') // Remove all non-alphanumeric
-        .replace(/\s+/g, ''); // Remove all spaces
-    };
-
-    const originalNormalized = normalize(originalTitle);
-
-    // Score each result
-    const scoredResults = searchResults.map(result => {
-      let score = 0;
-
-      // Title similarity (TV uses 'name' instead of 'title')
-      const resultTitle = normalize(result.name || '');
-      
-      if (resultTitle === originalNormalized) {
-        score += 100; // Exact match
-      } else if (resultTitle.includes(originalNormalized) || originalNormalized.includes(resultTitle)) {
-        score += 60; // One contains the other
-      } else {
-        // Calculate similarity percentage
-        const similarity = this.calculateSimilarity(resultTitle, originalNormalized);
-        score += similarity * 40; // Max 40 points for similarity
-      }
-
-      // Year match bonus (TV uses first_air_date)
-      if (year && result.first_air_date) {
-        const resultYear = parseInt(result.first_air_date.substring(0, 4));
-        if (resultYear === year) {
-          score += 30; // Exact year match
-        } else if (Math.abs(resultYear - year) <= 1) {
-          score += 15; // Close year match
-        }
-      }
-
-      // Popularity bonus
-      if (result.popularity) {
-        score += Math.min(result.popularity / 50, 15); // Max 15 points
-      }
-
-      return { result, score };
-    });
-
-    // Sort by score (highest first)
-    scoredResults.sort((a, b) => b.score - a.score);
-
-    // Lower threshold to 15 for better series matching
-    const bestMatch = scoredResults[0];
-    if (bestMatch && bestMatch.score >= 15) {
-      logger.debug(`TMDB TV match found: "${originalTitle}" -> "${bestMatch.result.name}" (score: ${bestMatch.score.toFixed(1)})`);
-      return bestMatch.result;
-    }
-
-    // If score is low but we have results, log and return first result anyway
-    if (bestMatch && bestMatch.score > 0) {
-      logger.debug(`TMDB TV weak match: "${originalTitle}" -> "${bestMatch.result.name}" (score: ${bestMatch.score.toFixed(1)}, using anyway)`);
-      return bestMatch.result;
-    }
-
-    // No match found
-    logger.debug(`No TMDB TV match found for "${originalTitle}"`);
-    return null;
   }
 
   /**

@@ -456,9 +456,11 @@ class TamilMVScraper {
             return;
           }
 
-          // Find best match (use originalTitle if available, otherwise cleanTitle)
-          const titleForMatching = originalTitle || cleanTitle;
-          const bestMatch = this.tmdbClient.findBestMatch(tmdbResults, titleForMatching, searchYear);
+          // Match against the cleaned title and the other names the post
+          // gives the film (never the raw post title: its release junk makes
+          // short, unrelated TMDB titles look like matches).
+          const titlesForMatching = [cleanTitle, ...alternateTitles(movieData.description, cleanTitle)];
+          const bestMatch = this.tmdbClient.findBestMatch(tmdbResults, titlesForMatching, searchYear);
           
           if (!bestMatch || !bestMatch.id) {
             // No good match, keep original
@@ -654,9 +656,9 @@ class TamilMVScraper {
             return;
           }
 
-          // Find best match (use originalTitle if available, otherwise cleanTitle)
-          const titleForMatching = originalTitle || cleanTitle;
-          const bestMatch = this.tmdbClient.findBestTVMatch(tmdbResults, titleForMatching, searchYear);
+          // Same rule as movies: cleaned title + alternate names only.
+          const titlesForMatching = [cleanTitle, ...alternateTitles(seriesData.description, cleanTitle)];
+          const bestMatch = this.tmdbClient.findBestTVMatch(tmdbResults, titlesForMatching, searchYear);
           
           if (!bestMatch || !bestMatch.id) {
             // No good match, keep original

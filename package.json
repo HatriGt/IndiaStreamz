@@ -1,6 +1,6 @@
 {
   "name": "indiastreamz",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "description": "Stremio addon for TamilMV movies with language-wise catalogs and quality-specific torrent magnet links",
   "main": "src/server.js",
   "scripts": {
