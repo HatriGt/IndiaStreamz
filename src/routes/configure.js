@@ -24,7 +24,8 @@ function optionsHtml(prefix) {
   return `
       <div class="form-group catalog-group">
         <div class="section-label">Playback</div>
-        <label class="checkbox-label"><input type="radio" name="${prefix}playback" value="hls" checked> Converted stream (plays on every device; one audio track, no built-in subtitles)</label>
+        <label class="checkbox-label"><input type="radio" name="${prefix}playback" value="auto" checked> Auto (recommended): original file when the release has subtitles or several audio languages, converted stream otherwise</label>
+        <label class="checkbox-label"><input type="radio" name="${prefix}playback" value="hls"> Converted stream (plays on every device; one audio track, no built-in subtitles)</label>
         <label class="checkbox-label"><input type="radio" name="${prefix}playback" value="direct"> Original file (keeps every audio track and built-in subtitles; needs a player that handles MKV, like Nuvio or Stremio desktop)</label>
         <label class="checkbox-label" style="margin-top:10px"><input type="checkbox" id="${prefix}cachedOnly"> Only show streams TorBox has cached (instant play, no waiting)</label>
       </div>`;
@@ -35,13 +36,13 @@ function readOptionsScript() {
     function readOptions(prefix) {
       const picked = document.querySelector('input[name="' + prefix + 'playback"]:checked');
       return {
-        playback: picked ? picked.value : 'hls',
+        playback: picked ? picked.value : 'auto',
         cachedOnly: document.getElementById(prefix + 'cachedOnly').checked
       };
     }
     function setOptions(prefix, options) {
       const o = options || {};
-      document.querySelectorAll('input[name="' + prefix + 'playback"]').forEach(function(r) { r.checked = r.value === (o.playback || 'hls'); });
+      document.querySelectorAll('input[name="' + prefix + 'playback"]').forEach(function(r) { r.checked = r.value === (o.playback || 'auto'); });
       document.getElementById(prefix + 'cachedOnly').checked = !!o.cachedOnly;
     }`;
 }

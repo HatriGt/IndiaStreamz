@@ -74,11 +74,20 @@ async function getRecentMovies(extra) {
   const languages = Object.values(constants.LANGUAGES).filter((l) => !configured || configured.has(l));
   const lists = (await Promise.all(languages.map((l) => fileCache.getCatalog(l))))
     .map((c) => (Array.isArray(c) ? c.filter((item) => item.type === 'movie') : []));
+  // The same film is often posted in several language sections (dubs);
+  // show it once: by IMDb id, else by normalised name + year.
+  const seen = new Set();
+  const keyOf = (item) => item.imdb_id ||
+    `${String(item.name || '').toLowerCase().replace(/[^a-z0-9]/g, '')}:${item.releaseInfo || ''}`;
   const out = [];
   const longest = Math.max(0, ...lists.map((l) => l.length));
   for (let i = 0; i < longest; i++) {
     for (const list of lists) {
-      if (i < list.length) out.push(list[i]);
+      if (i >= list.length) continue;
+      const key = keyOf(list[i]);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(list[i]);
     }
   }
   return out;

@@ -406,6 +406,14 @@ app.get('/stremio/:token/:encrypted/stream/:type/:id.json', async (req, res) => 
     });
     setStreamCacheHeaders(res, streamData);
     res.json(streamData);
+
+    // Pre-resolve the top cached stream (only ✅ ones: warming an uncached
+    // torrent would start a download the user may not want).
+    const top = streamData.streams && streamData.streams[0];
+    const marker = `/stremio/${token}/${encrypted}/proxy/`;
+    if (top && typeof top.url === 'string' && top.url.includes(marker) && String(top.name).startsWith('✅')) {
+      proxyStreamHandler.warmPlayback(token, top.url.split(marker)[1]);
+    }
   } catch (error) {
     logger.error('[STREAM] Error getting streams:', error);
     res.status(500).json({ error: 'Failed to get streams' });

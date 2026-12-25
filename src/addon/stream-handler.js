@@ -6,6 +6,20 @@ const torboxConfig = require('../utils/torbox-config');
 const tokenManager = require('../utils/token-manager');
 const { encodeMagnet } = require('../utils/magnet-encoder');
 const imdbIndex = require('../cache/imdb-index');
+const { resolvePlaybackMode } = require('../utils/playback-mode');
+const { extractStreamDetailsFromMagnet, formatStreamDescription } = require('../scraper/extractors');
+
+/**
+ * Rebuild the stream description from the magnet's release name, so parser
+ * improvements (subtitle / audio-language tags, fixed HDR detection) show up
+ * without waiting for a re-scrape.
+ */
+function refreshDescription(stream) {
+  if (!stream || typeof stream.externalUrl !== 'string') return stream;
+  const details = extractStreamDetailsFromMagnet(sanitizeMagnet(stream.externalUrl));
+  const description = details && formatStreamDescription(details);
+  return description ? { ...stream, description } : stream;
+}
 
 /**
  * Load cached streams for a request id. IMDb ids (`tt123` / `tt123:S:E`) are
@@ -50,7 +64,7 @@ async function handleStream({ type, id, extra }) {
     }
 
     // For series, the id is episode-specific (<id>:<season>:<episode>)
-    cachedStreams = await loadCachedStreams(type, id);
+    cachedStreams = (await loadCachedStreams(type, id)).map(refreshDescription);
     
     if (cachedStreams.length === 0) {
       logger.debug(`[STREAM] No streams found in cache for ${type}: ${id}`);
@@ -367,6 +381,7 @@ async function convertStreams(cachedStreams, torbox, token, encrypted, baseUrl, 
             : (stream.description ? `${stream.description}\n${notCachedNote}` : notCachedNote),
           url: stableUrl,
           isCached,
+          playbackMode: resolvePlaybackMode(options.playback, magnetLink),
           behaviorHints: { ...(stream.behaviorHints || {}), notWebReady: true }
         };
       }
@@ -472,9 +487,9 @@ async function convertStreams(cachedStreams, torbox, token, encrypted, baseUrl, 
 
   // Direct mode plays the original file, so the filename hint is accurate and
   // helps players pick the right demuxer and show the track names.
-  const keepFilename = options.playback === 'direct';
-  // isCached is internal only (not part of the Stremio stream format)
-  return sortStreams(visible).map(({ isCached, ...stream }) => forUrlPlayback(stream, keepFilename));
+  // isCached / playbackMode are internal only (not part of the Stremio format).
+  return sortStreams(visible).map(({ isCached, playbackMode, ...stream }) =>
+    forUrlPlayback(stream, playbackMode === 'direct'));
 }
 
 module.exports = handleStream;

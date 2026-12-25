@@ -77,16 +77,17 @@ function generateToken() {
  * @param {string[]} [seriesLanguages] - Lowercase language ids offered in the series dropdown. Empty/undefined = all
  */
 /**
- * Per-token playback options. `playback`: 'hls' (TorBox's transcoded stream,
- * plays everywhere) or 'direct' (the original file: keeps every audio and
- * subtitle track). `cachedOnly` hides torrents TorBox has not cached yet.
+ * Per-token playback options. `playback`: 'auto' (original file when the
+ * release has subtitles or several audio languages, else HLS), 'hls' (TorBox's
+ * transcoded stream, plays everywhere) or 'direct' (always the original file). `cachedOnly` hides torrents TorBox has not cached yet.
  */
-const DEFAULT_OPTIONS = Object.freeze({ playback: 'hls', cachedOnly: false });
+const DEFAULT_OPTIONS = Object.freeze({ playback: 'auto', cachedOnly: false });
+const PLAYBACK_MODES = ['auto', 'hls', 'direct'];
 
 function normalizeOptions(options) {
   const out = { ...DEFAULT_OPTIONS };
   if (options && typeof options === 'object') {
-    if (options.playback === 'direct' || options.playback === 'hls') out.playback = options.playback;
+    if (PLAYBACK_MODES.includes(options.playback)) out.playback = options.playback;
     if (typeof options.cachedOnly === 'boolean') out.cachedOnly = options.cachedOnly;
   }
   return out;

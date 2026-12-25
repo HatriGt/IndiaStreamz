@@ -58,9 +58,9 @@ function stubTorbox({ mylist = [], cached = new Map() } = {}) {
 const extra = (options) => ({ torboxApiKey: 'k', token: 't', encrypted: 'e', baseUrl: 'https://x', options });
 
 test('options are normalised with safe defaults', () => {
-  assert.deepEqual(tokenManager.normalizeOptions(undefined), { playback: 'hls', cachedOnly: false });
+  assert.deepEqual(tokenManager.normalizeOptions(undefined), { playback: 'auto', cachedOnly: false });
   assert.deepEqual(tokenManager.normalizeOptions({ playback: 'direct', cachedOnly: true }), { playback: 'direct', cachedOnly: true });
-  assert.deepEqual(tokenManager.normalizeOptions({ playback: 'evil', cachedOnly: 'yes' }), { playback: 'hls', cachedOnly: false });
+  assert.deepEqual(tokenManager.normalizeOptions({ playback: 'evil', cachedOnly: 'yes' }), { playback: 'auto', cachedOnly: false });
 });
 
 test('cachedOnly hides uncached streams', async () => {
@@ -205,4 +205,71 @@ test('Recently Added interleaves languages and follows the selection', async () 
   assert.deepEqual(all.metas.map((m) => m.id), ['tamil-a', 'telugu-a', 'tamil-b']);
   const tamil = await catalogHandler({ type: 'movie', id: 'recent', extra: { configuredMovieLanguages: ['tamil'] } });
   assert.deepEqual(tamil.metas.map((m) => m.id), ['tamil-a', 'tamil-b']);
+});
+
+test('auto mode plays the original file only when the transcode would lose tracks', () => {
+  const { resolvePlaybackMode } = require('../src/utils/playback-mode');
+  const m = (dn) => `magnet:?xt=urn:btih:${HA}&dn=${encodeURIComponent(dn)}`;
+  assert.equal(resolvePlaybackMode('auto', m('Film (2026) Telugu HDRip 1080p ESub.mkv')), 'direct');
+  assert.equal(resolvePlaybackMode('auto', m('Film (2026) [Tam + Tel + Hin] 720p.mkv')), 'direct');
+  assert.equal(resolvePlaybackMode('auto', m('Film (2026) Tamil 720p.mkv')), 'hls');
+  assert.equal(resolvePlaybackMode('hls', m('Film ESub.mkv')), 'hls');
+  assert.equal(resolvePlaybackMode('direct', m('Film.mkv')), 'direct');
+});
+
+test('release parsing uses whole words (HDRip is not HDR, DVD is not DV)', () => {
+  const { extractStreamDetailsFromMagnet: parse } = require('../src/scraper/extractors');
+  const m = (dn) => `magnet:?xt=urn:btih:${HA}&dn=${encodeURIComponent(dn)}`;
+  const rip = parse(m('Film (2026) Telugu HQ HDRip - 1080p - x264 - 3.2GB - ESub.mkv'));
+  assert.equal(rip.hdr, false);
+  assert.equal(rip.subs, 'ESub');
+  const dvd = parse(m('Mad.Max.(2015).DVDRip.Primeval.mkv'));
+  assert.equal(dvd.dv, false);
+  assert.equal(dvd.provider, null);
+  const multi = parse(m('Film (2024) [Tam + Tel + Hin] WEB-DL 4K HDR DV NF.mkv'));
+  assert.deepEqual([multi.hdr, multi.dv, multi.provider, multi.audioLangs], [true, true, 'Netflix', ['Tam', 'Tel', 'Hin']]);
+});
+
+test('stream descriptions are rebuilt from the release name when served', async () => {
+  const restore = stubTorbox({ cached: new Map([[HA, true]]) });
+  const streamsDir = path.resolve(constants.CACHE_STREAMS_DIR);
+  write(streamsDir, 'tamil-b', [{
+    name: '1080p', infoHash: HA, description: 'old 💎 HDR',
+    externalUrl: `magnet:?xt=urn:btih:${HA}&dn=${encodeURIComponent('Film (2026) Tamil HDRip 1080p 3.2GB ESub.mkv')}`
+  }]);
+  try {
+    const res = await streamHandler({ type: 'movie', id: 'tamil-b', extra: extra() });
+    const d = res.streams[0].description;
+    assert.ok(d.includes('🔤 ESub'), d);
+    assert.ok(!d.includes('💎'), d);
+    assert.equal(res.streams[0].behaviorHints.filename, undefined);
+  } finally {
+    restore();
+  }
+});
+
+test('Recently Added shows a film posted in several languages once', async () => {
+  const cats = path.resolve(constants.CACHE_CATALOGS_DIR);
+  const fileCache = require('../src/cache/file-cache');
+  write(cats, 'malayalam', [{ id: 'malayalam-a', type: 'movie', name: 'Telugu A', releaseInfo: '' }]);
+  if (fileCache.invalidate) fileCache.invalidate();
+  const res = await catalogHandler({ type: 'movie', id: 'recent', extra: { configuredMovieLanguages: ['telugu', 'malayalam'] } });
+  assert.deepEqual(res.metas.map((m) => m.id), ['telugu-a']);
+});
+
+test('warm-up resolves at most once per token per interval', () => {
+  const origCfg = tokenManager.getConfigForToken;
+  tokenManager.getConfigForToken = () => null; // handler exits immediately
+  try {
+    assert.equal(proxy.warmPlayback('warm-tok', 'x'), true);
+    assert.equal(proxy.warmPlayback('warm-tok', 'x'), false);
+  } finally {
+    tokenManager.getConfigForToken = origCfg;
+  }
+});
+
+test('alternate titles are read from the post text', () => {
+  const { alternateTitles } = require('../src/scraper/extractors');
+  assert.deepEqual(alternateTitles('Mahasakthi (2026) ( - 192Kbps & 2.0) : - Mookuthi Amman 2 (2026) ( - 192Kbps)', 'Mahasakthi'), ['Mookuthi Amman 2']);
+  assert.deepEqual(alternateTitles('Fall (2022) ( - 640Kbps) : - Fall (2022) ( - 640Kbps)', 'Fall'), []);
 });

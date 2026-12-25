@@ -2,7 +2,55 @@ const axios = require('axios');
 const logger = require('../utils/logger');
 const constants = require('../utils/constants');
 
+// TMDB allows ~40-50 requests/second per IP. A scrape enriches hundreds of
+// titles, so every call goes through one shared limiter (few in flight at a
+// time) and 429s are retried after the delay TMDB asks for. Without this,
+// bursts were rejected and well-known films ended up without posters/IMDb ids.
+const limiter = {
+  max: 6,
+  active: 0,
+  queue: [],
+  acquire() {
+    if (this.active < this.max) {
+      this.active++;
+      return Promise.resolve();
+    }
+    return new Promise((resolve) => this.queue.push(resolve));
+  },
+  release() {
+    const next = this.queue.shift();
+    if (next) next();
+    else this.active--;
+  }
+};
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 class TMDBClient {
+  static MAX_RETRIES = 3;
+
+  /**
+   * Rate-limited GET with retries on 429 and transient network errors.
+   */
+  async get(url, config) {
+    for (let attempt = 0; ; attempt++) {
+      await limiter.acquire();
+      try {
+        return await axios.get(url, config);
+      } catch (error) {
+        const status = error.response?.status;
+        const retryable = status === 429 || (status >= 500) || (!error.response && attempt === 0);
+        if (!retryable || attempt >= TMDBClient.MAX_RETRIES) throw error;
+        const retryAfter = parseFloat(error.response?.headers?.['retry-after']);
+        const delay = Number.isFinite(retryAfter) ? retryAfter * 1000 : 1000 * 2 ** attempt;
+        logger.debug(`[TMDB] ${status || error.code} on ${url}, retrying in ${delay}ms`);
+        await sleep(Math.min(delay, 10000));
+      } finally {
+        limiter.release();
+      }
+    }
+  }
+
   constructor(apiKey) {
     this.apiKey = apiKey || constants.TMDB_API_KEY;
     this.baseUrl = constants.TMDB_API_URL || 'https://api.themoviedb.org/3';
@@ -33,7 +81,7 @@ class TMDBClient {
         params.year = year;
       }
 
-      const response = await axios.get(`${this.baseUrl}/search/movie`, {
+      const response = await this.get(`${this.baseUrl}/search/movie`, {
         params,
         timeout: 10000
       });
@@ -63,21 +111,21 @@ class TMDBClient {
     try {
       // Fetch movie details, credits, and videos in parallel
       const [movieResponse, creditsResponse, videosResponse] = await Promise.allSettled([
-        axios.get(`${this.baseUrl}/movie/${tmdbId}`, {
+        this.get(`${this.baseUrl}/movie/${tmdbId}`, {
           params: {
             api_key: this.apiKey,
             language: 'en-US'
           },
           timeout: 10000
         }),
-        axios.get(`${this.baseUrl}/movie/${tmdbId}/credits`, {
+        this.get(`${this.baseUrl}/movie/${tmdbId}/credits`, {
           params: {
             api_key: this.apiKey,
             language: 'en-US'
           },
           timeout: 10000
         }),
-        axios.get(`${this.baseUrl}/movie/${tmdbId}/videos`, {
+        this.get(`${this.baseUrl}/movie/${tmdbId}/videos`, {
           params: {
             api_key: this.apiKey,
             language: 'en-US'
@@ -127,7 +175,7 @@ class TMDBClient {
     try {
       // Fetch TV details, credits, and videos in parallel
       const [tvResponse, creditsResponse, videosResponse] = await Promise.allSettled([
-        axios.get(`${this.baseUrl}/tv/${tmdbId}`, {
+        this.get(`${this.baseUrl}/tv/${tmdbId}`, {
           params: {
             api_key: this.apiKey,
             language: 'en-US',
@@ -135,14 +183,14 @@ class TMDBClient {
           },
           timeout: 10000
         }),
-        axios.get(`${this.baseUrl}/tv/${tmdbId}/credits`, {
+        this.get(`${this.baseUrl}/tv/${tmdbId}/credits`, {
           params: {
             api_key: this.apiKey,
             language: 'en-US'
           },
           timeout: 10000
         }),
-        axios.get(`${this.baseUrl}/tv/${tmdbId}/videos`, {
+        this.get(`${this.baseUrl}/tv/${tmdbId}/videos`, {
           params: {
             api_key: this.apiKey,
             language: 'en-US'
@@ -202,7 +250,7 @@ class TMDBClient {
         params.first_air_date_year = year;
       }
 
-      const response = await axios.get(`${this.baseUrl}/search/tv`, {
+      const response = await this.get(`${this.baseUrl}/search/tv`, {
         params,
         timeout: 10000
       });
@@ -405,6 +453,13 @@ class TMDBClient {
       }
     }
     
+    // Nothing with the year (forum year can be the dub's release year, or
+    // off by one): retry the main title without it.
+    if (allResults.length === 0 && year) {
+      const results = await this.searchMovie(variations[0], null);
+      if (results && results.length > 0) allResults.push(...results);
+    }
+
     // Remove duplicates by ID
     const uniqueResults = Array.from(
       new Map(allResults.map(r => [r.id, r])).values()

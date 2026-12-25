@@ -4,6 +4,7 @@ const TorboxClient = require('../integrations/torbox-client');
 const tokenManager = require('../utils/token-manager');
 const { decodeMagnet } = require('../utils/magnet-encoder');
 const crypto = require('crypto');
+const { resolvePlaybackMode } = require('../utils/playback-mode');
 
 // Resolved playback URLs, keyed by hashed API key + mode + infoHash. Map keeps
 // insertion order, so the first key is the oldest (simple LRU). Expired
@@ -93,7 +94,7 @@ async function proxyStreamHandler(req, res) {
       return res.status(400).json({ error: 'Invalid magnet hash' });
     }
 
-    const mode = tokenManager.normalizeOptions(config.options).playback;
+    const mode = resolvePlaybackMode(tokenManager.normalizeOptions(config.options).playback, magnetLink);
     const torbox = new TorboxClient(config.torboxApiKey, config.torboxApiUrl || constants.TORBOX_API_URL);
     const resolveUrl = makeResolver(torbox, mode);
     const infoHash = torbox.extractInfoHash(magnetLink);
@@ -192,3 +193,27 @@ function sendStaleOr(res, cacheKey, status, body) {
 module.exports = proxyStreamHandler;
 module.exports.playbackUrls = playbackUrls;
 module.exports.playbackKey = playbackKey;
+
+// Background warm-up: resolve the top stream's TorBox link while the user is
+// still looking at the stream list, so pressing play redirects instantly.
+// At most one warm-up per token every WARM_INTERVAL_MS, to spare TorBox's
+// rate limit.
+const WARM_INTERVAL_MS = 20 * 1000;
+const lastWarm = new Map();
+
+function warmPlayback(token, magnetHash) {
+  const now = Date.now();
+  if ((lastWarm.get(token) || 0) + WARM_INTERVAL_MS > now) return false;
+  lastWarm.set(token, now);
+  if (lastWarm.size > 5000) lastWarm.delete(lastWarm.keys().next().value);
+  const noop = () => {};
+  const res = {
+    setHeader: noop,
+    redirect: noop,
+    status: () => ({ json: noop })
+  };
+  proxyStreamHandler({ params: { token, magnetHash } }, res).catch(noop);
+  return true;
+}
+
+module.exports.warmPlayback = warmPlayback;

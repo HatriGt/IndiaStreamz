@@ -176,49 +176,71 @@ function extractStreamDetailsFromMagnet(magnetLink) {
       provider: null
     };
     
-    const upper = displayName.toUpperCase();
+    // "_" is a word character: turn it (and dots) into spaces so \b matches.
+    const upper = displayName.toUpperCase().replace(/[._]+/g, " ");
     
+    // Whole-word matching: plain substring checks mislabelled "HDRip" as HDR
+    // and 720p, "DVD" as Dolby Vision, and any title containing "max"/"prime".
+    const has = (re) => re.test(upper);
+
     // Extract quality (4K, 1080p, 720p, etc.)
-    if (upper.includes('4K') || upper.includes('2160P') || upper.includes('UHD')) {
+    if (has(/\b(4K|2160P|UHD)\b/)) {
       details.quality = '2160p';
-    } else if (upper.includes('1080P') || upper.includes('FULL HD')) {
+    } else if (has(/\b1080P\b|\bFULL ?HD\b/)) {
       details.quality = '1080p';
-    } else if (upper.includes('720P') || upper.includes('HD')) {
+    } else if (has(/\b720P\b/)) {
       details.quality = '720p';
-    } else if (upper.includes('480P')) {
+    } else if (has(/\b480P\b/)) {
       details.quality = '480p';
+    } else if (has(/\b(360P|240P)\b/)) {
+      details.quality = '360p';
     } else {
       details.quality = '1080p'; // Default
     }
-    
+
     // Extract HDR/DV info
-    if (upper.includes('HDR') || upper.includes('HIGH DYNAMIC RANGE')) {
+    if (has(/\b(HDR|HDR10\+?|HIGH DYNAMIC RANGE)\b/)) {
       details.hdr = true;
     }
-    if (upper.includes('DV') || upper.includes('DOLBY VISION')) {
+    if (has(/\b(DV|DOVI|DOLBY VISION)\b/)) {
       details.dv = true;
     }
-    
+
     // Extract Atmos
-    if (upper.includes('ATMOS') || upper.includes('DOLBY ATMOS')) {
+    if (has(/\bATMOS\b/)) {
       details.atmos = true;
     }
-    
-    // Extract source provider (Netflix, Disney+, etc.)
-    if (upper.includes('NETFLIX')) {
-      details.provider = 'Netflix';
-    } else if (upper.includes('DISNEY') || upper.includes('DISNEY+') || upper.includes('DISNEYPLUS')) {
-      details.provider = 'Disney+';
-    } else if (upper.includes('AMAZON') || upper.includes('PRIME') || upper.includes('AMAZON PRIME')) {
-      details.provider = 'Amazon Prime';
-    } else if (upper.includes('HBO') || upper.includes('MAX') || upper.includes('HBOMAX')) {
-      details.provider = 'HBO Max';
-    } else if (upper.includes('APPLE') || upper.includes('APPLE TV') || upper.includes('APPLETV')) {
-      details.provider = 'Apple TV+';
-    } else if (upper.includes('HULU')) {
-      details.provider = 'Hulu';
+
+    // Subtitles and audio languages ("ESub", "[Tam + Tel + Hin]")
+    if (has(/\b(E-?SUBS?|HC-ESUB)\b/)) {
+      details.subs = 'ESub';
     }
-    
+    const langs = [];
+    for (const [code, re] of [['Tam', /\bTAM(IL)?\b/], ['Tel', /\bTEL(UGU)?\b/], ['Hin', /\bHIN(DI)?\b/],
+      ['Mal', /\bMAL(AYALAM)?\b/], ['Kan', /\bKAN(NADA)?\b/], ['Eng', /\bENG(LISH)?\b/]]) {
+      if (re.test(upper)) langs.push(code);
+    }
+    if (langs.length > 1) {
+      details.audioLangs = langs;
+    }
+
+    // Extract source provider (Netflix, Disney+, etc.)
+    if (has(/\b(NF|NETFLIX)\b/)) {
+      details.provider = 'Netflix';
+    } else if (has(/\b(DSNP|DISNEY\+?|DISNEYPLUS|HOTSTAR|JIOHOTSTAR)\b/)) {
+      details.provider = 'Disney+';
+    } else if (has(/\b(AMZN|AMAZON|PRIME VIDEO)\b/)) {
+      details.provider = 'Amazon Prime';
+    } else if (has(/\b(HMAX|HBO ?MAX|HBO)\b/)) {
+      details.provider = 'HBO Max';
+    } else if (has(/\b(ATVP|APPLE ?TV\+?)\b/)) {
+      details.provider = 'Apple TV+';
+    } else if (has(/\bHULU\b/)) {
+      details.provider = 'Hulu';
+    } else if (has(/\b(ZEE5|SUNNXT|AHA|SONYLIV)\b/)) {
+      details.provider = upper.match(/\b(ZEE5|SUNNXT|AHA|SONYLIV)\b/)[1];
+    }
+
     // Extract codec (HEVC, AVC, x264, x265, H.264, H.265)
     if (upper.includes('HEVC') || upper.includes('H.265') || upper.includes('X265')) {
       details.codec = 'HEVC';
@@ -371,6 +393,14 @@ function formatStreamDescription(details) {
     parts.push(`🎧 ${audioStr}${details.audioBitrate ? ` 🎧 ${details.audioBitrate}` : ''}`);
   }
   
+  // Audio languages and subtitles
+  if (Array.isArray(details.audioLangs) && details.audioLangs.length > 1) {
+    parts.push(`🗣 ${details.audioLangs.join(' + ')}`);
+  }
+  if (details.subs) {
+    parts.push(`🔤 ${details.subs}`);
+  }
+
   // Debrid indicator (always show if available)
   parts.push('🌐 Debrid');
   
@@ -706,7 +736,7 @@ function cleanTitleForDisplay(title) {
     .replace(/\s*-\s*\[.*?\]/g, '') // Remove [1080p & 720p...]
     .replace(/\s*-\s*\(.*?\)/g, '') // Remove (DD+5.1...)
     // Remove common technical terms
-    .replace(/\s*(TRUE|WEB-DL|HDRip|PreDVD|HQ|UHD|ESub|HC-ESub|Org Auds|Original Audios|HQ Clean Audio|HQ Clean Audios)\s*/gi, ' ')
+    .replace(/\s*\b(TRUE|WEB-DL|HDRip|PreDVD|HQ Clean Audios|HQ Clean Audio|HQ|UHD|HC-ESub|ESub|Org Auds|Original Audios)\b\s*/gi, ' ')
     .replace(/\s*-\s*-\s*/g, ' ') // Remove multiple dashes
     .replace(/\s+/g, ' ')
     .trim();
@@ -834,7 +864,29 @@ function parseQuality(text) {
   return '1080p'; // Default
 }
 
+/**
+ * Other names a forum post gives the film: release names inside the post text
+ * often use the original title ("Mahasakthi (2026) ... : - Mookuthi Amman 2
+ * (2026) ..."). Returns distinct cleaned names, excluding `mainTitle`.
+ */
+function alternateTitles(text, mainTitle) {
+  const out = [];
+  const seen = new Set([String(mainTitle || '').toLowerCase()]);
+  const re = /(?:^|[:\-–]\s+|\.mkv\s*|\s{2,})([A-Za-z][A-Za-z0-9'&.,! -]{1,60}?)\s*\((?:19|20)\d{2}\)/g;
+  let match;
+  while ((match = re.exec(String(text || ''))) !== null) {
+    const name = cleanTitleForDisplay(match[1].replace(/^www\.\S+\s*-?\s*/i, '').trim());
+    const key = name.toLowerCase();
+    if (name.length >= 2 && !seen.has(key)) {
+      seen.add(key);
+      out.push(name);
+    }
+  }
+  return out.slice(0, 3);
+}
+
 module.exports = {
+  alternateTitles,
   generateMovieId,
   generateSeriesId,
   generateEpisodeStreamId,

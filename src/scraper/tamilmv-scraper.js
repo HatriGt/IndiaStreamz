@@ -28,7 +28,8 @@ const {
   normalizeTitle,
   extractYear,
   parseQuality,
-  cleanTitleForTMDB
+  cleanTitleForTMDB,
+  alternateTitles
 } = require('./extractors');
 
 class TamilMVScraper {
@@ -409,8 +410,20 @@ class TamilMVScraper {
         // Use year from movieData if available, otherwise use extracted year
         const searchYear = movieData.year || parseInt(movieData.releaseInfo, 10) || extractedYear;
 
-        // Use searchMovieWithVariations instead of searchMovie for better matching
+        // Use searchMovieWithVariations instead of searchMovie for better matching.
+        // Nothing found: try the other names the post gives the film.
         return this.tmdbClient.searchMovieWithVariations(cleanTitle, searchYear)
+          .then(async (results) => {
+            if (results && results.length > 0) return results;
+            for (const alt of alternateTitles(movieData.description, cleanTitle)) {
+              const altResults = await this.tmdbClient.searchMovieWithVariations(alt, searchYear);
+              if (altResults && altResults.length > 0) {
+                logger.debug(`[TMDB] "${cleanTitle}" matched via alternate title "${alt}"`);
+                return altResults;
+              }
+            }
+            return results;
+          })
           .then(searchResults => ({
             movieId,
             movieData,

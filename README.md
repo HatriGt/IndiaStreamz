@@ -204,7 +204,8 @@ Titles cached before this change have no IMDb id stored. Run a full re-scrape on
 
 Set on the configure page; existing addon URLs can be updated there without reinstalling.
 
-- **Playback: Converted stream** (default) plays TorBox's HLS stream: works on every device, but has one audio track and no built-in subtitles.
+- **Playback: Auto** (default, v1.3): the original file when the release has subtitles (ESub) or several audio languages, which the converted stream would drop; the converted stream otherwise.
+- **Playback: Converted stream** plays TorBox's HLS stream: works on every device, but has one audio track and no built-in subtitles.
 - **Playback: Original file** plays the release file itself, keeping every audio track and built-in subtitle. Needs an MKV-capable player (Nuvio, Stremio desktop/Android).
 - **Only show cached streams** hides torrents TorBox would have to download first.
 - **No TorBox key**: streams go to the player's own torrent engine (P2P).
@@ -219,3 +220,10 @@ Other additions:
 - **Alerts**: set `ALERT_WEBHOOK_URL` (Discord or Slack webhook) to be notified when a scrape fails or finds nothing.
 - Admin endpoints are limited to 10 requests per 15 minutes per IP.
 - `tools/einthusan-proxy/`: a small reverse proxy for running the Einthusan addon from a VPS (see its README).
+
+## v1.3
+
+- TMDB lookups are rate-limited and retried (bursts were rejected, leaving well-known films without posters or IMDb ids), retry without the year, and fall back to other names given in the post.
+- Release parsing uses whole words: "HDRip" no longer shows as HDR, "DVD" as Dolby Vision; subtitles (🔤 ESub) and audio languages (🗣 Tam + Tel) are shown. Descriptions are rebuilt when served, so no re-scrape is needed for these.
+- The top cached stream's TorBox link is resolved while the stream list is open, so play starts immediately.
+- Recently Added shows a film posted in several language sections once.
