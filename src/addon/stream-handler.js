@@ -16,8 +16,13 @@ const { extractStreamDetailsFromMagnet, formatStreamDescription } = require('../
 function refreshDescription(stream) {
   if (!stream || typeof stream.externalUrl !== 'string') return stream;
   const details = extractStreamDetailsFromMagnet(sanitizeMagnet(stream.externalUrl));
-  const description = details && formatStreamDescription(details);
-  return description ? { ...stream, description } : stream;
+  if (!details) return stream;
+  const out = { ...stream };
+  const description = formatStreamDescription(details);
+  if (description) out.description = description;
+  // Movie stream names are just the resolution: refresh that too.
+  if (details.quality && /^\d{3,4}p$/.test(String(stream.name || '').trim())) out.name = details.quality;
+  return out;
 }
 
 /**

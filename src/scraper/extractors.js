@@ -195,7 +195,7 @@ function extractStreamDetailsFromMagnet(magnetLink) {
     } else if (has(/\b(360P|240P)\b/)) {
       details.quality = '360p';
     } else {
-      details.quality = '1080p'; // Default
+      details.quality = null; // inferred from the file size below
     }
 
     // Extract HDR/DV info
@@ -300,6 +300,17 @@ function extractStreamDetailsFromMagnet(magnetLink) {
       }
     }
     
+    // No resolution in the name: guess from the size (TamilMV's small
+    // encodes are 720p/480p, not 1080p).
+    if (!details.quality) {
+      const bytes = sizeStringToBytes(details.size);
+      if (!Number.isFinite(bytes) || bytes <= 0) details.quality = '1080p';
+      else if (bytes >= 2 * 1024 ** 3) details.quality = '1080p';
+      else if (bytes >= 500 * 1024 ** 2) details.quality = '720p';
+      else if (bytes >= 200 * 1024 ** 2) details.quality = '480p';
+      else details.quality = '360p';
+    }
+
     return details;
   } catch (error) {
     return null;

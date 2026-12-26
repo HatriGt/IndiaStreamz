@@ -4,6 +4,8 @@ const path = require('node:path');
 process.env.CACHE_DIR = path.join(os.tmpdir(), `indiastreamz-imdb-${process.pid}`);
 
 const test = require('node:test');
+// Never probe real URLs from tests: links count as working unless a test says otherwise.
+require('../src/routes/proxy-stream').linkWorks = async () => true;
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 

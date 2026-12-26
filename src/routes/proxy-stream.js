@@ -42,6 +42,26 @@ function rememberPlaybackUrl(key, url) {
   }
 }
 
+/**
+ * Is a TorBox playback link actually serving? TorBox sometimes hands out (or
+ * later breaks) HLS links that answer 5xx forever; redirecting a player to
+ * one just fails playback. A tiny ranged GET costs ~100-300ms.
+ * Network trouble on our side counts as "ok" so we never block playback on it.
+ */
+async function linkWorks(url) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), module.exports.LINK_CHECK_TIMEOUT_MS);
+  try {
+    const response = await fetch(url, { headers: { Range: 'bytes=0-0' }, redirect: 'follow', signal: controller.signal });
+    response.body?.cancel().catch(() => {});
+    return response.status < 400;
+  } catch (error) {
+    return true;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 function findTorrent(torrents, infoHash) {
   if (!infoHash || !Array.isArray(torrents)) return null;
   const wanted = infoHash.toLowerCase();
@@ -59,7 +79,17 @@ function findTorrent(torrents, infoHash) {
 const RESOLVE_RETRY_DELAY_MS = 1500;
 
 function makeResolver(torbox, mode, episode = null) {
-  const once = makeSingleResolver(torbox, mode, episode);
+  const single = makeSingleResolver(torbox, mode, episode);
+  // A link TorBox hands out can be dead on arrival (5xx): treat that like
+  // no link, so the retry asks for a fresh one.
+  const once = async (torrentOrId) => {
+    const url = await single(torrentOrId);
+    if (url && !(await module.exports.linkWorks(url))) {
+      logger.warn(`[PROXY] TorBox returned a link that does not serve; asking again`);
+      return null;
+    }
+    return url;
+  };
   return async (torrentOrId) => {
     const url = await once(torrentOrId);
     if (url) return url;
@@ -129,7 +159,12 @@ async function proxyStreamHandler(req, res) {
 
     // Replays and retries reuse the URL resolved earlier: no TorBox API calls.
     cacheKey = infoHash ? playbackKey(config.torboxApiKey, infoHash, mode, episode) : null;
-    const reused = cacheKey && getPlaybackUrl(cacheKey);
+    let reused = cacheKey && getPlaybackUrl(cacheKey);
+    if (reused && !(await module.exports.linkWorks(reused))) {
+      logger.warn(`[PROXY] Saved link for ${infoHash.substring(0, 8)} stopped working; resolving a new one`);
+      playbackUrls.delete(cacheKey);
+      reused = null;
+    }
     if (reused) {
       logger.debug(`[PROXY] Reusing playback URL for ${infoHash.substring(0, 8)}...`);
       return res.redirect(302, reused);
@@ -223,6 +258,8 @@ module.exports.playbackUrls = playbackUrls;
 module.exports.playbackKey = playbackKey;
 module.exports.parseEpisode = parseEpisode;
 module.exports.RESOLVE_RETRY_DELAY_MS = RESOLVE_RETRY_DELAY_MS;
+module.exports.linkWorks = linkWorks;
+module.exports.LINK_CHECK_TIMEOUT_MS = 3000;
 
 // Background warm-up: resolve the top stream's TorBox link while the user is
 // still looking at the stream list, so pressing play redirects instantly.

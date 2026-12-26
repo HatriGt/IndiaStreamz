@@ -3,6 +3,8 @@ const path = require('node:path');
 process.env.CACHE_DIR = path.join(os.tmpdir(), `indiastreamz-features-${process.pid}`);
 
 const test = require('node:test');
+// Never probe real URLs from tests: links count as working unless a test says otherwise.
+require('../src/routes/proxy-stream').linkWorks = async () => true;
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 
@@ -366,4 +368,44 @@ test('a failed TorBox link request is retried once before erroring', async () =>
     TorboxClient.prototype.getHlsUrl = origHls;
     restore();
   }
+});
+
+test('a saved link that stopped working is replaced, and dead new links are re-requested', async () => {
+  const origCfg = tokenManager.getConfigForToken;
+  const origHls = TorboxClient.prototype.getHlsUrl;
+  const origCheck = proxy.linkWorks;
+  const origDelay = proxy.RESOLVE_RETRY_DELAY_MS;
+  const restore = stubTorbox({ mylist: [{ id: 8, hash: HB, files: [] }] });
+  let n = 0;
+  tokenManager.getConfigForToken = () => ({ torboxApiKey: 'k-check', options: { playback: 'hls' } });
+  TorboxClient.prototype.getHlsUrl = async () => `https://tb/new-${++n}.m3u8`;
+  proxy.linkWorks = async (url) => !url.includes('dead') && url !== 'https://tb/new-1.m3u8';
+  proxy.RESOLVE_RETRY_DELAY_MS = 1;
+  try {
+    proxy.playbackUrls.clear();
+    proxy.playbackUrls.set(proxy.playbackKey('k-check', HB, 'hls'), { url: 'https://tb/dead.m3u8', expires: Date.now() + 60000 });
+    const out = await new Promise((resolve) => {
+      proxy({ params: { token: 'tok', magnetHash: encodeMagnet(magnet(HB)) }, query: {} }, {
+        setHeader() {},
+        redirect: (status, url) => resolve({ status, url }),
+        status: (code) => ({ json: (body) => resolve({ status: code, body }) })
+      });
+    });
+    // dead saved link skipped; first fresh link dead on arrival; second used
+    assert.deepEqual(out, { status: 302, url: 'https://tb/new-2.m3u8' });
+  } finally {
+    tokenManager.getConfigForToken = origCfg;
+    TorboxClient.prototype.getHlsUrl = origHls;
+    proxy.linkWorks = origCheck;
+    proxy.RESOLVE_RETRY_DELAY_MS = origDelay;
+    restore();
+  }
+});
+
+test('files without a resolution get one from their size', () => {
+  const { extractStreamDetailsFromMagnet: parse } = require('../src/scraper/extractors');
+  const m = (dn) => `magnet:?xt=urn:btih:${HA}&dn=${encodeURIComponent(dn)}`;
+  assert.equal(parse(m('Film (2026) HDRip - x264 - 700MB - ESub.mkv')).quality, '720p');
+  assert.equal(parse(m('Film (2026) HDRip - 250MB.mkv')).quality, '480p');
+  assert.equal(parse(m('Film (2026) HDRip - 3.2GB.mkv')).quality, '1080p');
 });
