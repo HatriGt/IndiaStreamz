@@ -189,6 +189,18 @@ function forUrlPlayback(stream, keepFilename = false) {
 }
 
 /**
+ * Say in the description which version will play, so "why only one audio
+ * track / no subtitles?" is answered in the stream list itself.
+ */
+function withPlaybackNote(stream, playbackMode) {
+  if (!playbackMode) return stream;
+  const note = playbackMode === 'direct'
+    ? '▶ Original file: all audio tracks and subtitles'
+    : '▶ Converted: 1 audio track, no subtitles';
+  return { ...stream, description: stream.description ? `${stream.description}\n${note}` : note };
+}
+
+/**
  * Numeric resolution from a stream name ("✅ 2160p", "S1E2 - 4K", ...).
  */
 function qualityRank(name) {
@@ -498,7 +510,7 @@ async function convertStreams(cachedStreams, torbox, token, encrypted, baseUrl, 
   // helps players pick the right demuxer and show the track names.
   // isCached / playbackMode are internal only (not part of the Stremio format).
   return sortStreams(visible).map(({ isCached, playbackMode, ...stream }) =>
-    forUrlPlayback(stream, playbackMode === 'direct'));
+    forUrlPlayback(withPlaybackNote(stream, playbackMode), playbackMode === 'direct'));
 }
 
 module.exports = handleStream;

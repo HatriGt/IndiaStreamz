@@ -409,3 +409,15 @@ test('files without a resolution get one from their size', () => {
   assert.equal(parse(m('Film (2026) HDRip - 250MB.mkv')).quality, '480p');
   assert.equal(parse(m('Film (2026) HDRip - 3.2GB.mkv')).quality, '1080p');
 });
+
+test('stream descriptions say which version will play', async () => {
+  const restore = stubTorbox({ cached: new Map([[HA, true], [HB, true]]) });
+  try {
+    const hls = await streamHandler({ type: 'movie', id: 'tamil-a', extra: extra({ playback: 'hls' }) });
+    assert.ok(hls.streams[0].description.endsWith('▶ Converted: 1 audio track, no subtitles'));
+    const direct = await streamHandler({ type: 'movie', id: 'tamil-a', extra: extra({ playback: 'direct' }) });
+    assert.ok(direct.streams[0].description.endsWith('▶ Original file: all audio tracks and subtitles'));
+  } finally {
+    restore();
+  }
+});
